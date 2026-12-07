@@ -67,9 +67,11 @@ export function renderPillars(pillars) {
     .map(
       (p) => `
         <div class="pillar">
-          <p class="pillar-num">${escapeHtml(p.num)}</p>
-          <h2>${escapeHtml(p.title)}</h2>
-          <p>${renderRichInline(p.body)}</p>
+          <div class="ink-text">
+            <p class="pillar-num">${escapeHtml(p.num)}</p>
+            <h2>${escapeHtml(p.title)}</h2>
+            <p>${renderRichInline(p.body)}</p>
+          </div>
         </div>`
     )
     .join("");
@@ -106,10 +108,12 @@ export function renderRdCards(cards) {
   return cards
     .map(
       (c) => `
-      <article class="rd-card ink-reveal">
-        <p class="rd-kicker">${escapeHtml(c.kicker)}</p>
-        <h3>${escapeHtml(c.title)}</h3>
-        <p>${renderRichInline(c.body)}</p>
+      <article class="rd-card">
+        <div class="ink-text">
+          <p class="rd-kicker">${escapeHtml(c.kicker)}</p>
+          <h3>${escapeHtml(c.title)}</h3>
+          <p>${renderRichInline(c.body)}</p>
+        </div>
       </article>`
     )
     .join("");
@@ -122,11 +126,11 @@ export function renderDemos(demos) {
       const videoSrc = safeHref(d.video);
       if (d.featured) {
         return `
-      <section class="project featured ink-reveal">
+      <section class="project featured">
         <video controls preload="metadata">
           <source src="${videoSrc}" type="video/mp4" />
         </video>
-        <div>
+        <div class="ink-text">
           <p class="project-meta">${escapeHtml(d.meta)}</p>
           <h3>${escapeHtml(d.title)}</h3>
           <p>${renderRichInline(d.body)}</p>
@@ -134,13 +138,15 @@ export function renderDemos(demos) {
       </section>`;
       }
       return `
-      <section class="project ink-reveal">
+      <section class="project">
         <video controls preload="metadata">
           <source src="${videoSrc}" type="video/mp4" />
         </video>
-        <p class="project-meta">${escapeHtml(d.meta)}</p>
-        <h3>${escapeHtml(d.title)}</h3>
-        <p>${renderRichInline(d.body)}</p>
+        <div class="ink-text">
+          <p class="project-meta">${escapeHtml(d.meta)}</p>
+          <h3>${escapeHtml(d.title)}</h3>
+          <p>${renderRichInline(d.body)}</p>
+        </div>
       </section>`;
     })
     .join("");

@@ -413,9 +413,21 @@ header.site-header nav a[aria-current="page"]::after {
   pointer-events: none;
 }
 
-/* Before reveal when JS is active */
-.press-ready .ink-plate[data-ink-state="pending"] .ink-stage img {
+/* Before reveal when JS boot is active — zero FOUT / FOUC */
+.press-boot .ink-text,
+.press-boot .ink-reveal,
+.press-boot .ink-plate .ink-stage img,
+.press-ready .ink-plate[data-ink-state="pending"] .ink-stage img,
+.press-ready .ink-text[data-ink-text="pending"],
+.press-ready .ink-reveal[data-ink-text="pending"] {
   opacity: 0;
+}
+
+.press-ready .ink-text[data-ink-text="bleeding"],
+.press-ready .ink-reveal[data-ink-text="bleeding"],
+.press-ready .ink-text[data-ink-text="done"],
+.press-ready .ink-reveal[data-ink-text="done"] {
+  opacity: 1;
 }
 
 /* CSS fallback ink bleed when WebGL is unavailable */
@@ -434,35 +446,18 @@ header.site-header nav a[aria-current="page"]::after {
               transform 1s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
-/* Subtle wet-ink settle for copy blocks */
-.press-ready .ink-reveal {
-  opacity: 0;
-  filter: blur(2px) contrast(1.12);
-  transform: translateY(7px);
-}
-
-.press-ready .ink-reveal.is-inked {
-  opacity: 1;
-  filter: blur(0) contrast(1);
-  transform: translateY(0);
-  transition: opacity 0.72s cubic-bezier(0.22, 1, 0.36, 1),
-              filter 0.82s cubic-bezier(0.22, 1, 0.36, 1),
-              transform 0.72s cubic-bezier(0.22, 1, 0.36, 1);
-}
-
-.press-ready .ink-reveal.is-settled {
-  filter: none;
-  transform: none;
-}
-
 @media (prefers-reduced-motion: reduce) {
+  .press-boot .ink-text,
+  .press-boot .ink-reveal,
+  .press-boot .ink-plate .ink-stage img,
+  .press-ready .ink-text,
   .press-ready .ink-reveal,
   .press-ready .ink-plate[data-ink-state="pending"] .ink-stage img,
   .press-ready .ink-plate[data-ink-state="css-pending"] .ink-stage img {
-    opacity: 1;
-    filter: none;
-    transform: none;
-    transition: none;
+    opacity: 1 !important;
+    filter: none !important;
+    transform: none !important;
+    transition: none !important;
   }
 }
 
@@ -1271,6 +1266,9 @@ footer.site-footer {
     display: none;
   }
 
+  .press-boot .ink-text,
+  .press-boot .ink-reveal,
+  .press-ready .ink-text,
   .press-ready .ink-reveal,
   .press-ready .ink-plate .ink-stage img {
     opacity: 1 !important;
