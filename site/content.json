@@ -1,0 +1,301 @@
+{
+  "global": {
+    "brandName": "Joel Cuthriell",
+    "tagline": "UI/UX Design · Web & Systems",
+    "email": "joel@cuthriell.com",
+    "phone": "405.582.0062",
+    "phoneHref": "+14055820062",
+    "location": "Oklahoma City, OK",
+    "githubLabel": "github.com/caariiboouu",
+    "githubUrl": "https://github.com/caariiboouu"
+  },
+  "home": {
+    "metaTitle": "Joel Cuthriell — UI/UX Design & Engineering",
+    "metaDescription": "Joel Cuthriell — UI/UX designer and software engineer in Oklahoma City building thoughtful interfaces, enterprise web architecture, native apps, and graphics systems.",
+    "hero": {
+      "eyebrow": "Oklahoma City, OK · Design & Engineering",
+      "headline": "I design and build software that *feels right* in your hands.",
+      "lead": "I’m Joel Cuthriell—a UI/UX designer and software engineer with over a decade of work where visual craft meets architecture. I ship fast, durable web platforms by day and push into native apps, graphics, and low-level systems whenever a problem asks for it.",
+      "primaryCta": "Selected Work",
+      "secondaryCta": "Read Resume",
+      "plateNum": "Plate I",
+      "plateCaption": "Form & Function"
+    },
+    "pillars": [
+      {
+        "num": "01 / User Experience",
+        "title": "Clarity over decoration",
+        "body": "Useful software should look as good as it works. Good visuals earn their keep through hierarchy, responsiveness, and tactile feedback."
+      },
+      {
+        "num": "02 / Depth of Craft",
+        "title": "No black boxes",
+        "body": "From CSS layout and API boundaries down to shaders, profiling, and build pipelines—tracing a problem to its root always pays off."
+      },
+      {
+        "num": "03 / Modern Engineering",
+        "title": "UX, DX, and AX together",
+        "body": "Good architecture lifts the user experience, developer experience, and agent workflow at the same time—without breaking what works."
+      }
+    ],
+    "sections": [
+      {
+        "id": "architecture",
+        "eyebrow": "Primary Craft",
+        "title": "UI/UX & Web Architecture",
+        "paragraphs": [
+          "Interface design and web engineering remain the center of my work. Today I oversee web architecture, performance, and marketing systems for an enterprise platform—turning dense requirements, legacy infrastructure, and complex data into pages that load quickly and read cleanly.",
+          "I choose tools to fit the job rather than forcing one stack everywhere: TypeScript, React, Angular, modern CSS, or lean static HTML when zero overhead is the sharpest answer."
+        ],
+        "tags": ["UI/UX Systems", "TypeScript", "React & Angular", "Performance & SEO", "Information Architecture"],
+        "quote": "",
+        "plateNum": "Plate II",
+        "plateCaption": "Architecture"
+      },
+      {
+        "id": "tactile",
+        "eyebrow": "Interaction & Mobile",
+        "title": "Tactile Craft, Motion & Native Apps",
+        "paragraphs": [
+          "Most software feels flat and disposable. I like building interfaces with physical presence—writing procedural paper-and-ink Metal shaders for a native iOS app, building custom on-device OCR pipelines in Swift, crafting interactive holographic web cards, and animating vector states that clarify what just happened.",
+          "Motion is at its best when it carries meaning—from subtle ink-bleed transitions and responsive data visualizations to [broadcast motion graphics](https://www.youtube.com/watch?v=n2ru5WyMzLk)."
+        ],
+        "tags": ["Swift & SwiftUI", "Metal & WebGL Shaders", "On-Device OCR", "SVG & CSS Motion", "Motion Graphics"],
+        "quote": "",
+        "plateNum": "Plate III",
+        "plateCaption": "Press & Motion"
+      },
+      {
+        "id": "systems",
+        "eyebrow": "Performance & Low-Level",
+        "title": "Graphics, Engines & Deep Systems",
+        "paragraphs": [
+          "Outside enterprise web work, I spend my time closer to the metal. I experiment with custom rendering pipelines and hybrid 3D-to-voxel game engines pushing toward 120fps across native builds and Three.js in the browser.",
+          "I also dig into static binary recompilation, C++20 runtimes, draw-call batching, and cross-platform porting across macOS, Linux, Android, and handheld hardware. Measuring frame times and memory layouts makes every frontend interface I ship faster and cleaner."
+        ],
+        "tags": ["C++20 & Native Ports", "Real-Time Rendering", "Three.js & Godot", "Profiling & Optimization", "Linux & Cross-Platform"],
+        "quote": "",
+        "plateNum": "Plate IV",
+        "plateCaption": "Systems & Graphics"
+      },
+      {
+        "id": "workflows",
+        "eyebrow": "UX · DX · AX",
+        "title": "AI-Native Engineering & Tooling",
+        "paragraphs": [
+          "AI tools only multiply quality when paired with engineering discipline. I build structured multi-agent workflows backed by automated scorecards, adversarial code reviews, isolated test harnesses, and cross-machine orchestration.",
+          "The goal isn’t generating more code faster—it’s validating harder assumptions, catching subtle state bugs early, and keeping every system legible to both humans and tools."
+        ],
+        "tags": [],
+        "quote": "“Make the decision that elevates user experience, developer experience, and agent experience together—without breaking what already works.”",
+        "plateNum": "Plate V",
+        "plateCaption": "Workflows"
+      },
+      {
+        "id": "physical",
+        "eyebrow": "Beyond the Screen",
+        "title": "Print Roots & Physical Making",
+        "paragraphs": [
+          "My design instincts started in print—Photoshop has been in my toolkit since version 7.0—and that pull toward tangible objects never faded. Good layout feels different when you’ve set type for ink on real paper stock.",
+          "Today that hands-on streak carries into Klipper-tuned 3D printing, custom G-code post-processing for clean geometry, and self-hosted home infrastructure. Working within physical tolerances keeps digital craft honest."
+        ],
+        "tags": ["Print & Editorial", "Adobe Creative Suite", "Klipper & 3D Fabrication", "Self-Hosted Infrastructure"],
+        "quote": "",
+        "plateNum": "Plate VI",
+        "plateCaption": "Tangible Craft"
+      }
+    ],
+    "footer": {
+      "heading": "Let’s build something worth using.",
+      "body": "Open to conversations around UI/UX leadership, web architecture, and thoughtful product engineering.",
+      "colophonRight": "Static HTML, CSS & WebGL Ink · Click any plate to re-ink"
+    }
+  },
+  "projects": {
+    "header": {
+      "eyebrow": "Selected Work",
+      "title": "Projects & Demonstrations",
+      "lead": "A mix of recent architecture and R&D work alongside recorded walkthroughs of shipped interfaces, motion graphics, and experimental UI solutions."
+    },
+    "rdHeading": "Current Focus & R&D",
+    "rdSpan": "2025 – Present",
+    "rdCards": [
+      {
+        "kicker": "Enterprise Web Architecture",
+        "title": "Platform Architecture & Performance",
+        "body": "Leading web architecture, caching strategy, and front-end engineering for a large financial services marketing platform—accelerating page loads, modernizing CMS infrastructure, and coordinating vendor integrations."
+      },
+      {
+        "kicker": "iOS · SwiftUI · Metal",
+        "title": "Tactile Scanner App & Paper/Ink Press Engine",
+        "body": "Designing and building a native iOS utility with a procedural Metal paper-and-ink rendering system, capillary ink-swap transitions, and a multi-frame on-device OCR and refinement pipeline."
+      },
+      {
+        "kicker": "C++20 · Systems & Porting",
+        "title": "Static Recompilation & Cross-Platform Runtime",
+        "body": "Porting legacy x86 software to native ARM and x86_64 targets via static recompilation—profiling hot loops, batching GPU draw calls, and building companion web tools for asset customization."
+      },
+      {
+        "kicker": "Real-Time Graphics · WebGL",
+        "title": "Hybrid 3D-to-Voxel Tactical Engine",
+        "body": "Exploring an art-directed engine that authors assets as 3D meshes and renders them through a crisp voxel lattice—benchmarking native Godot and Three.js/TypeScript pipelines toward 120fps on mobile hardware."
+      }
+    ],
+    "demosHeading": "Shipped Interfaces & Video Demos",
+    "demosSpan": "Interactive Archive",
+    "demos": [
+      {
+        "video": "/videos/Introducing the CommunityCare Connect Mobile App.mp4",
+        "featured": true,
+        "meta": "Motion Graphics · Adobe Premiere",
+        "title": "CommunityCare Connect Mobile App Launch",
+        "body": "Directed and produced the launch spot for social and broadcast distribution, owning visual pacing, transitions, and motion language from storyboard to final cut."
+      },
+      {
+        "video": "/videos/ccok-member.mp4",
+        "featured": false,
+        "meta": "Angular · Bootstrap · Animated SVG",
+        "title": "CCOK Member Portal",
+        "body": "Led layout cohesion, responsive structure, and custom animated SVG data visualizations across the healthcare member dashboard."
+      },
+      {
+        "video": "/videos/price-comparison.mp4",
+        "featured": false,
+        "meta": "Angular · API Integration · Mapping UX",
+        "title": "Healthcare Price Comparison Tool",
+        "body": "Integrated pricing APIs and refined a government-mandated cost estimator—adding interactive map search to turn a compliance requirement into a genuinely useful patient tool."
+      },
+      {
+        "video": "/videos/drive-reorganizer.mp4",
+        "featured": false,
+        "meta": "Python · Redis · Celery · Google Drive API",
+        "title": "Automated Drive Reorganizer",
+        "body": "Architected and built a background worker pipeline for TPC Studios to normalize and reorganize large client file archives around Google Drive’s structural limits."
+      },
+      {
+        "video": "/videos/virtual-id-card.mp4",
+        "featured": false,
+        "meta": "Responsive Design · Before & After",
+        "title": "Virtual ID Card Responsiveness",
+        "body": "Side-by-side comparison showing the impact of disciplined responsive layout engineering on dense member credentials (refactored build on the left, legacy layout on the right)."
+      },
+      {
+        "video": "/videos/responsive-stuffed-tables.mp4",
+        "featured": false,
+        "meta": "CSS Grid Level 2 · Experimental UI",
+        "title": "Responsive Stuffed Tables",
+        "body": "An experimental CSS Grid pattern for data-heavy tables that stay scannable in tight viewports and smoothly expand focused columns on interaction."
+      },
+      {
+        "video": "/videos/useraccesswalkthrough.mp4",
+        "featured": false,
+        "meta": "Angular · Role-Based Access UX",
+        "title": "User Access Management Walkthrough",
+        "body": "End-to-end interface flow for managing role-based permissions cleanly without forcing administrators through fragmented multi-page forms."
+      },
+      {
+        "video": "/videos/tucker.mp4",
+        "featured": false,
+        "meta": "WordPress · Custom CMS Architecture",
+        "title": "Tucker Tennis Academy",
+        "body": "Custom-built WordPress theme with structured custom post types and tailored admin editing tools so staff can manage schedules and content cleanly without touching code."
+      }
+    ],
+    "footer": {
+      "heading": "Want the full career timeline?",
+      "body": "Download the PDF portfolio or read the structured resume."
+    }
+  },
+  "resume": {
+    "subtitle": "UI/UX Designer & Web / Software Engineer",
+    "capabilities": [
+      {
+        "title": "Interface & Web Engineering",
+        "body": "TypeScript, React, React Native, Angular, HTML/CSS architecture, Tailwind, Bootstrap, Material UI, technical SEO & web performance"
+      },
+      {
+        "title": "Design & Motion",
+        "body": "UI/UX design systems, Figma, Adobe Creative Suite (Photoshop, Premiere, Illustrator), SVG & CSS animation, print production"
+      },
+      {
+        "title": "Native, Graphics & Systems",
+        "body": "Swift, SwiftUI, Metal & WebGL shaders, C++20, Three.js, Godot, profiling and cross-platform builds"
+      },
+      {
+        "title": "Infrastructure & Delivery",
+        "body": "Git, Cloudflare, Azure DevOps, AWS, Linux, Docker, CI/CD pipelines, AI-assisted development & automated verification"
+      }
+    ],
+    "experience": [
+      {
+        "role": "Web Development Analyst",
+        "dates": "Oct 2025 – Present",
+        "place": "American Fidelity · Oklahoma City, OK",
+        "bullets": [
+          "Own architecture, performance optimization, and ongoing maintenance of americanfidelity.com",
+          "Structure development projects for marketing tools, web performance acceleration, and core infrastructure",
+          "Coordinate vendors and technical resources supporting systems across Marketing"
+        ]
+      },
+      {
+        "role": "UI/UX Developer",
+        "dates": "Aug 2022 – Oct 2025",
+        "place": "CommunityCare HMO · Tulsa, OK",
+        "bullets": [
+          "Designed and built user interfaces for employee and member-facing healthcare applications",
+          "Engineered complex data displays and responsive portals using Angular, Bootstrap, and animated SVG charts",
+          "Produced broadcast and social motion graphics and custom CSS/vector animations",
+          "Integrated backend APIs and led interface quality-control testing"
+        ]
+      },
+      {
+        "role": "Independent Consultant",
+        "dates": "Oct 2021 – Oct 2025",
+        "place": "Self-Employed · Tulsa, OK",
+        "bullets": [
+          "Conducted user research, technical SEO audits, and workflow troubleshooting for small businesses and internal teams",
+          "Built web platforms, internal tools, and front-end interfaces using React, React Native, and Gatsby",
+          "Advised teams on Kanban delivery workflows and managed IT infrastructure across multiple business locations"
+        ]
+      },
+      {
+        "role": "Front End Developer / UI & UX",
+        "dates": "Dec 2019 – Aug 2021",
+        "place": "SEQTEK · Sapulpa, OK",
+        "bullets": [
+          "Designed and refined web applications using React, Angular, and Foundation",
+          "Implemented CRUD API integrations with JWT authentication alongside C# and .NET backend engineers",
+          "Reviewed product strategy and interface direction directly with stakeholders and end users",
+          "Delivered continuous integration and deployment workflows via Azure DevOps"
+        ]
+      },
+      {
+        "role": "Interactive Manager",
+        "dates": "Nov 2013 – Aug 2019",
+        "place": "TPC Studios · Tulsa, OK",
+        "bullets": [
+          "Led design and development of responsive websites from marketing sites to custom e-commerce platforms",
+          "Directed design reviews with creative staff and provided technical mentorship across projects",
+          "Specialized in bespoke visual design, custom animation, and automated client asset workflows",
+          "Managed agency IT infrastructure including ~30 Ubuntu/LAMP web servers, local networks, and devices"
+        ]
+      }
+    ],
+    "highlights": [
+      "Designed and built internal management tool interfaces for QuikTrip",
+      "Engineered a HIPAA-compliant secure file scanning workflow for a surgical equipment consultancy",
+      "Directed launch motion graphics for CommunityCare HMO ([YouTube](https://www.youtube.com/watch?v=n2ru5WyMzLk)) and modernized homepage content on [ccok.com](https://ccok.com/)",
+      "Contributed marketing strategy, infographics, and community initiatives for cryptocurrency projects"
+    ],
+    "certifications": [
+      {
+        "label": "Google UX Design Professional Certificate",
+        "url": "https://www.credly.com/earner/earned/share/087284e9-fec9-4edb-9e51-c590b4529d76"
+      }
+    ],
+    "footer": {
+      "heading": "Questions or opportunities?",
+      "body": "Reach out directly by email—happy to share deeper case studies or code samples."
+    }
+  }
+}

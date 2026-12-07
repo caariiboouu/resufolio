@@ -3,20 +3,20 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Joel Cuthriell — UI/UX Design &amp; Engineering</title>
+  <title data-cms="home.metaTitle">Joel Cuthriell — UI/UX Design &amp; Engineering</title>
   <link rel="icon" type="image/x-icon" href="/favicon.ico" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=DM+Sans:ital,opsz,wght@0,9..40,400..700;1,9..40,400..600&family=JetBrains+Mono:wght@400;500;600&family=Newsreader:ital,opsz,wght@0,6..72,400..600;1,6..72,400..500&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="/styles.css" />
-  <meta name="description" content="Joel Cuthriell — UI/UX designer and software engineer in Oklahoma City building thoughtful interfaces, enterprise web architecture, native apps, and graphics systems." />
+  <meta name="description" data-cms-meta="home.metaDescription" content="Joel Cuthriell — UI/UX designer and software engineer in Oklahoma City building thoughtful interfaces, enterprise web architecture, native apps, and graphics systems." />
 </head>
 <body>
   <header class="site-header">
     <div class="container bar">
       <a class="brand" href="/">
-        <p class="brand-name">Joel Cuthriell</p>
-        <p class="tagline">UI/UX Design · Web &amp; Systems</p>
+        <p class="brand-name" data-cms="global.brandName">Joel Cuthriell</p>
+        <p class="tagline" data-cms="global.tagline">UI/UX Design · Web &amp; Systems</p>
       </a>
       <a class="avatar-link" href="/" aria-label="Joel Cuthriell home">
         <img class="avatar" src="/jc.png" alt="Joel Cuthriell" />
@@ -36,15 +36,15 @@
     <section class="hero">
       <div class="hero-grid">
         <div class="hero-copy ink-reveal">
-          <p class="eyebrow">Oklahoma City, OK · Design &amp; Engineering</p>
-          <h1>I design and build software that <em>feels right</em> in your hands.</h1>
-          <p class="lead">
+          <p class="eyebrow" data-cms="home.hero.eyebrow">Oklahoma City, OK · Design &amp; Engineering</p>
+          <h1 data-cms-rich="home.hero.headline">I design and build software that <em>feels right</em> in your hands.</h1>
+          <p class="lead" data-cms-rich="home.hero.lead">
             I’m Joel Cuthriell—a UI/UX designer and software engineer with over a decade of work where visual craft meets architecture. I ship fast, durable web platforms by day and push into native apps, graphics, and low-level systems whenever a problem asks for it.
           </p>
           <div class="btn-row">
-            <a class="btn btn-ink" href="/projects/">Selected Work</a>
-            <a class="btn btn-outline" href="/resume/">Read Resume</a>
-            <a class="btn btn-link" href="mailto:joel@cuthriell.com">joel@cuthriell.com</a>
+            <a class="btn btn-ink" href="/projects/" data-cms="home.hero.primaryCta">Selected Work</a>
+            <a class="btn btn-outline" href="/resume/" data-cms="home.hero.secondaryCta">Read Resume</a>
+            <a class="btn btn-link" href="mailto:joel@cuthriell.com" data-cms-href="mailto:global.email" data-cms="global.email">joel@cuthriell.com</a>
           </div>
         </div>
 
@@ -53,8 +53,8 @@
             <img src="/illustrations/plate-1-hero.png" alt="Engraved drafting compass, fountain pen nib, and optical lens over geometric arcs" width="900" height="900" />
           </div>
           <figcaption class="plate-label">
-            <span>Plate I</span>
-            <span>Form &amp; Function</span>
+            <span data-cms="home.hero.plateNum">Plate I</span>
+            <span data-cms="home.hero.plateCaption">Form &amp; Function</span>
           </figcaption>
         </figure>
       </div>
@@ -62,7 +62,7 @@
 
     <!-- Three-Pillar Press Band -->
     <section class="pillars-band ink-reveal" aria-label="Guiding principles">
-      <div class="pillars-grid">
+      <div class="pillars-grid" data-cms-list="home.pillars">
         <div class="pillar">
           <p class="pillar-num">01 / User Experience</p>
           <h2>Clarity over decoration</h2>
@@ -87,7 +87,7 @@
       <!-- Plate II: UI/UX & Web Architecture (Dark Stock) -->
       <article class="plate-dark">
         <div class="spread">
-          <div class="spread-copy ink-reveal">
+          <div class="spread-copy ink-reveal" data-cms-list="home.section.architecture">
             <p class="eyebrow">Primary Craft</p>
             <h2>UI/UX &amp; Web Architecture</h2>
             <p>
@@ -110,8 +110,8 @@
               <img src="/illustrations/plate-2-architecture.png" alt="Engraved classical stone arches transitioning into a modular user interface layout grid" width="900" height="900" loading="lazy" />
             </div>
             <figcaption class="plate-label">
-              <span>Plate II</span>
-              <span>Architecture</span>
+              <span data-cms="section:architecture.plateNum">Plate II</span>
+              <span data-cms="section:architecture.plateCaption">Architecture</span>
             </figcaption>
           </figure>
         </div>
@@ -120,7 +120,7 @@
       <!-- Plate III: Tactile Craft, Motion & Native Apps (Open Paper Spread) -->
       <article class="plate-open">
         <div class="spread media-left">
-          <div class="spread-copy ink-reveal">
+          <div class="spread-copy ink-reveal" data-cms-list="home.section.tactile">
             <p class="eyebrow">Interaction &amp; Mobile</p>
             <h2>Tactile Craft, Motion &amp; Native Apps</h2>
             <p>
@@ -143,8 +143,8 @@
               <img src="/illustrations/plate-3-tactile.png" alt="Engraved printing press cylinder impressing a card beneath a glass prism refracting light" width="900" height="900" loading="lazy" />
             </div>
             <figcaption class="plate-label">
-              <span>Plate III</span>
-              <span>Press &amp; Motion</span>
+              <span data-cms="section:tactile.plateNum">Plate III</span>
+              <span data-cms="section:tactile.plateCaption">Press &amp; Motion</span>
             </figcaption>
           </figure>
         </div>
@@ -153,7 +153,7 @@
       <!-- Plate IV: Graphics, Engines & Deep Systems (Dark Stock) -->
       <article class="plate-dark">
         <div class="spread">
-          <div class="spread-copy ink-reveal">
+          <div class="spread-copy ink-reveal" data-cms-list="home.section.systems">
             <p class="eyebrow">Performance &amp; Low-Level</p>
             <h2>Graphics, Engines &amp; Deep Systems</h2>
             <p>
@@ -176,8 +176,8 @@
               <img src="/illustrations/plate-4-systems.png" alt="Engraved armillary astrolabe enclosing a faceted polyhedron resolving into isometric voxels" width="900" height="900" loading="lazy" />
             </div>
             <figcaption class="plate-label">
-              <span>Plate IV</span>
-              <span>Systems &amp; Graphics</span>
+              <span data-cms="section:systems.plateNum">Plate IV</span>
+              <span data-cms="section:systems.plateCaption">Systems &amp; Graphics</span>
             </figcaption>
           </figure>
         </div>
@@ -186,7 +186,7 @@
       <!-- Plate V: AI-Native Engineering & Tooling (Open Paper Spread) -->
       <article class="plate-open">
         <div class="spread media-left">
-          <div class="spread-copy ink-reveal">
+          <div class="spread-copy ink-reveal" data-cms-list="home.section.workflows">
             <p class="eyebrow">UX · DX · AX</p>
             <h2>AI-Native Engineering &amp; Tooling</h2>
             <p>
@@ -205,8 +205,8 @@
               <img src="/illustrations/plate-5-workflows.png" alt="Engraved clockwork Jacquard gears guiding perforated punch cards into woven geometric bands" width="900" height="900" loading="lazy" />
             </div>
             <figcaption class="plate-label">
-              <span>Plate V</span>
-              <span>Workflows</span>
+              <span data-cms="section:workflows.plateNum">Plate V</span>
+              <span data-cms="section:workflows.plateCaption">Workflows</span>
             </figcaption>
           </figure>
         </div>
@@ -215,7 +215,7 @@
       <!-- Plate VI: Print Roots & Physical Making (Elevated Cotton Paper Sheet) -->
       <article class="plate-paper">
         <div class="spread">
-          <div class="spread-copy ink-reveal">
+          <div class="spread-copy ink-reveal" data-cms-list="home.section.physical">
             <p class="eyebrow">Beyond the Screen</p>
             <h2>Print Roots &amp; Physical Making</h2>
             <p>
@@ -237,8 +237,8 @@
               <img src="/illustrations/plate-6-physical.png" alt="Engraved vernier calipers, movable lead type blocks, and a precision extruder nozzle laying fine strata" width="900" height="900" loading="lazy" />
             </div>
             <figcaption class="plate-label">
-              <span>Plate VI</span>
-              <span>Tangible Craft</span>
+              <span data-cms="section:physical.plateNum">Plate VI</span>
+              <span data-cms="section:physical.plateCaption">Tangible Craft</span>
             </figcaption>
           </figure>
         </div>
@@ -250,22 +250,22 @@
     <footer class="site-footer">
       <div class="footer-inner">
         <div class="footer-lead">
-          <h2>Let’s build something worth using.</h2>
-          <p>Open to conversations around UI/UX leadership, web architecture, and thoughtful product engineering.</p>
+          <h2 data-cms="home.footer.heading">Let’s build something worth using.</h2>
+          <p data-cms-rich="home.footer.body">Open to conversations around UI/UX leadership, web architecture, and thoughtful product engineering.</p>
         </div>
         <div class="footer-meta">
           <div class="footer-links">
-            <a href="mailto:joel@cuthriell.com">joel@cuthriell.com</a>
+            <a href="mailto:joel@cuthriell.com" data-cms-href="mailto:global.email" data-cms="global.email">joel@cuthriell.com</a>
             <a href="/projects/">Projects</a>
             <a href="/resume/">Resume</a>
-            <a href="https://github.com/caariiboouu" target="_blank" rel="noopener noreferrer">GitHub</a>
+            <a href="https://github.com/caariiboouu" data-cms-href="global.githubUrl" target="_blank" rel="noopener noreferrer">GitHub</a>
           </div>
           <button type="button" class="reink-btn" data-reink-all>Re-ink plates</button>
         </div>
       </div>
       <div class="colophon-note">
-        <span>Joel Cuthriell · Oklahoma City, OK</span>
-        <span>Static HTML, CSS &amp; WebGL Ink · Click any plate to re-ink</span>
+        <span data-cms-colophon-left>Joel Cuthriell · Oklahoma City, OK</span>
+        <span data-cms="home.footer.colophonRight">Static HTML, CSS &amp; WebGL Ink · Click any plate to re-ink</span>
       </div>
     </footer>
   </main>

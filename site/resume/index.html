@@ -15,8 +15,8 @@
   <header class="site-header">
     <div class="container bar">
       <a class="brand" href="/">
-        <p class="brand-name">Joel Cuthriell</p>
-        <p class="tagline">UI/UX Design · Web &amp; Systems</p>
+        <p class="brand-name" data-cms="global.brandName">Joel Cuthriell</p>
+        <p class="tagline" data-cms="global.tagline">UI/UX Design · Web &amp; Systems</p>
       </a>
       <a class="avatar-link" href="/" aria-label="Joel Cuthriell home">
         <img class="avatar" src="/jc.png" alt="Joel Cuthriell" />
@@ -35,16 +35,16 @@
     <article class="resume-panel">
       <div class="resume-header">
         <div class="resume-title">
-          <h1>Joel Cuthriell</h1>
-          <p class="subtitle">UI/UX Designer &amp; Web / Software Engineer</p>
+          <h1 data-cms="global.brandName">Joel Cuthriell</h1>
+          <p class="subtitle" data-cms="resume.subtitle">UI/UX Designer &amp; Web / Software Engineer</p>
           <p class="resume-contact">
-            <a href="mailto:joel@cuthriell.com">joel@cuthriell.com</a>
+            <a href="mailto:joel@cuthriell.com" data-cms-href="mailto:global.email" data-cms="global.email">joel@cuthriell.com</a>
             <span>·</span>
-            <a href="tel:+14055820062">405.582.0062</a>
+            <a href="tel:+14055820062" data-cms-href="tel:global.phoneHref" data-cms="global.phone">405.582.0062</a>
             <span>·</span>
-            <span>Oklahoma City, OK</span>
+            <span data-cms="global.location">Oklahoma City, OK</span>
             <span>·</span>
-            <a href="https://github.com/caariiboouu" target="_blank" rel="noopener noreferrer">github.com/caariiboouu</a>
+            <a href="https://github.com/caariiboouu" data-cms-href="global.githubUrl" data-cms="global.githubLabel" target="_blank" rel="noopener noreferrer">github.com/caariiboouu</a>
           </p>
         </div>
         <div class="resume-actions">
@@ -55,7 +55,7 @@
 
       <section>
         <h2>Core Capabilities</h2>
-        <div class="skills-columns">
+        <div class="skills-columns" data-cms-list="resume.capabilities">
           <div class="skill-group">
             <h3>Interface &amp; Web Engineering</h3>
             <p>TypeScript, React, React Native, Angular, HTML/CSS architecture, Tailwind, Bootstrap, Material UI, technical SEO &amp; web performance</p>
@@ -77,79 +77,80 @@
 
       <section>
         <h2>Experience</h2>
-
-        <div class="job">
-          <div class="job-row">
-            <h3>Web Development Analyst</h3>
-            <p class="dates">Oct 2025 – Present</p>
+        <div data-cms-list="resume.experience">
+          <div class="job">
+            <div class="job-row">
+              <h3>Web Development Analyst</h3>
+              <p class="dates">Oct 2025 – Present</p>
+            </div>
+            <p class="place">American Fidelity · Oklahoma City, OK</p>
+            <ul>
+              <li>Own architecture, performance optimization, and ongoing maintenance of americanfidelity.com</li>
+              <li>Structure development projects for marketing tools, web performance acceleration, and core infrastructure</li>
+              <li>Coordinate vendors and technical resources supporting systems across Marketing</li>
+            </ul>
           </div>
-          <p class="place">American Fidelity · Oklahoma City, OK</p>
-          <ul>
-            <li>Own architecture, performance optimization, and ongoing maintenance of americanfidelity.com</li>
-            <li>Structure development projects for marketing tools, web performance acceleration, and core infrastructure</li>
-            <li>Coordinate vendors and technical resources supporting systems across Marketing</li>
-          </ul>
-        </div>
 
-        <div class="job">
-          <div class="job-row">
-            <h3>UI/UX Developer</h3>
-            <p class="dates">Aug 2022 – Oct 2025</p>
+          <div class="job">
+            <div class="job-row">
+              <h3>UI/UX Developer</h3>
+              <p class="dates">Aug 2022 – Oct 2025</p>
+            </div>
+            <p class="place">CommunityCare HMO · Tulsa, OK</p>
+            <ul>
+              <li>Designed and built user interfaces for employee and member-facing healthcare applications</li>
+              <li>Engineered complex data displays and responsive portals using Angular, Bootstrap, and animated SVG charts</li>
+              <li>Produced broadcast and social motion graphics and custom CSS/vector animations</li>
+              <li>Integrated backend APIs and led interface quality-control testing</li>
+            </ul>
           </div>
-          <p class="place">CommunityCare HMO · Tulsa, OK</p>
-          <ul>
-            <li>Designed and built user interfaces for employee and member-facing healthcare applications</li>
-            <li>Engineered complex data displays and responsive portals using Angular, Bootstrap, and animated SVG charts</li>
-            <li>Produced broadcast and social motion graphics and custom CSS/vector animations</li>
-            <li>Integrated backend APIs and led interface quality-control testing</li>
-          </ul>
-        </div>
 
-        <div class="job">
-          <div class="job-row">
-            <h3>Independent Consultant</h3>
-            <p class="dates">Oct 2021 – Oct 2025</p>
+          <div class="job">
+            <div class="job-row">
+              <h3>Independent Consultant</h3>
+              <p class="dates">Oct 2021 – Oct 2025</p>
+            </div>
+            <p class="place">Self-Employed · Tulsa, OK</p>
+            <ul>
+              <li>Conducted user research, technical SEO audits, and workflow troubleshooting for small businesses and internal teams</li>
+              <li>Built web platforms, internal tools, and front-end interfaces using React, React Native, and Gatsby</li>
+              <li>Advised teams on Kanban delivery workflows and managed IT infrastructure across multiple business locations</li>
+            </ul>
           </div>
-          <p class="place">Self-Employed · Tulsa, OK</p>
-          <ul>
-            <li>Conducted user research, technical SEO audits, and workflow troubleshooting for small businesses and internal teams</li>
-            <li>Built web platforms, internal tools, and front-end interfaces using React, React Native, and Gatsby</li>
-            <li>Advised teams on Kanban delivery workflows and managed IT infrastructure across multiple business locations</li>
-          </ul>
-        </div>
 
-        <div class="job">
-          <div class="job-row">
-            <h3>Front End Developer / UI &amp; UX</h3>
-            <p class="dates">Dec 2019 – Aug 2021</p>
+          <div class="job">
+            <div class="job-row">
+              <h3>Front End Developer / UI &amp; UX</h3>
+              <p class="dates">Dec 2019 – Aug 2021</p>
+            </div>
+            <p class="place">SEQTEK · Sapulpa, OK</p>
+            <ul>
+              <li>Designed and refined web applications using React, Angular, and Foundation</li>
+              <li>Implemented CRUD API integrations with JWT authentication alongside C# and .NET backend engineers</li>
+              <li>Reviewed product strategy and interface direction directly with stakeholders and end users</li>
+              <li>Delivered continuous integration and deployment workflows via Azure DevOps</li>
+            </ul>
           </div>
-          <p class="place">SEQTEK · Sapulpa, OK</p>
-          <ul>
-            <li>Designed and refined web applications using React, Angular, and Foundation</li>
-            <li>Implemented CRUD API integrations with JWT authentication alongside C# and .NET backend engineers</li>
-            <li>Reviewed product strategy and interface direction directly with stakeholders and end users</li>
-            <li>Delivered continuous integration and deployment workflows via Azure DevOps</li>
-          </ul>
-        </div>
 
-        <div class="job">
-          <div class="job-row">
-            <h3>Interactive Manager</h3>
-            <p class="dates">Nov 2013 – Aug 2019</p>
+          <div class="job">
+            <div class="job-row">
+              <h3>Interactive Manager</h3>
+              <p class="dates">Nov 2013 – Aug 2019</p>
+            </div>
+            <p class="place">TPC Studios · Tulsa, OK</p>
+            <ul>
+              <li>Led design and development of responsive websites from marketing sites to custom e-commerce platforms</li>
+              <li>Directed design reviews with creative staff and provided technical mentorship across projects</li>
+              <li>Specialized in bespoke visual design, custom animation, and automated client asset workflows</li>
+              <li>Managed agency IT infrastructure including ~30 Ubuntu/LAMP web servers, local networks, and devices</li>
+            </ul>
           </div>
-          <p class="place">TPC Studios · Tulsa, OK</p>
-          <ul>
-            <li>Led design and development of responsive websites from marketing sites to custom e-commerce platforms</li>
-            <li>Directed design reviews with creative staff and provided technical mentorship across projects</li>
-            <li>Specialized in bespoke visual design, custom animation, and automated client asset workflows</li>
-            <li>Managed agency IT infrastructure including ~30 Ubuntu/LAMP web servers, local networks, and devices</li>
-          </ul>
         </div>
       </section>
 
       <section>
         <h2>Selected Highlights</h2>
-        <ul>
+        <ul data-cms-list="resume.highlights">
           <li>Designed and built internal management tool interfaces for QuikTrip</li>
           <li>Engineered a HIPAA-compliant secure file scanning workflow for a surgical equipment consultancy</li>
           <li>Directed launch motion graphics for CommunityCare HMO (<a href="https://www.youtube.com/watch?v=n2ru5WyMzLk" target="_blank" rel="noopener noreferrer">YouTube</a>) and modernized homepage content on <a href="https://ccok.com/" target="_blank" rel="noopener noreferrer">ccok.com</a></li>
@@ -159,7 +160,7 @@
 
       <section>
         <h2>Certifications</h2>
-        <ul>
+        <ul data-cms-list="resume.certifications">
           <li><a href="https://www.credly.com/earner/earned/share/087284e9-fec9-4edb-9e51-c590b4529d76" target="_blank" rel="noopener noreferrer">Google UX Design Professional Certificate</a></li>
         </ul>
       </section>
@@ -168,19 +169,19 @@
     <footer class="site-footer">
       <div class="footer-inner">
         <div class="footer-lead">
-          <h2>Questions or opportunities?</h2>
-          <p>Reach out directly by email—happy to share deeper case studies or code samples.</p>
+          <h2 data-cms="resume.footer.heading">Questions or opportunities?</h2>
+          <p data-cms-rich="resume.footer.body">Reach out directly by email—happy to share deeper case studies or code samples.</p>
         </div>
         <div class="footer-meta">
           <div class="footer-links">
-            <a href="mailto:joel@cuthriell.com">joel@cuthriell.com</a>
+            <a href="mailto:joel@cuthriell.com" data-cms-href="mailto:global.email" data-cms="global.email">joel@cuthriell.com</a>
             <a href="/">About</a>
             <a href="/projects/">Projects</a>
           </div>
         </div>
       </div>
       <div class="colophon-note">
-        <span>Joel Cuthriell · Oklahoma City, OK</span>
+        <span data-cms-colophon-left>Joel Cuthriell · Oklahoma City, OK</span>
         <span>Print-ready dossier · Press Ctrl/⌘+P to print cleanly</span>
       </div>
     </footer>

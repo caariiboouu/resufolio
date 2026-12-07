@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="robots" content="noindex, nofollow" />
+  <title>Press Admin — Joel Cuthriell</title>
+  <link rel="icon" type="image/x-icon" href="/favicon.ico" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=DM+Sans:ital,opsz,wght@0,9..40,400..700;1,9..40,400..600&family=JetBrains+Mono:wght@400;500;600&family=Newsreader:ital,opsz,wght@0,6..72,400..600;1,6..72,400..500&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/styles.css" />
+  <link rel="stylesheet" href="/admin/admin.css" />
+</head>
+<body class="admin-body">
+  <header class="site-header admin-header">
+    <div class="container admin-bar">
+      <div class="admin-brand">
+        <a href="/" class="brand">
+          <p class="brand-name">Joel Cuthriell</p>
+          <p class="tagline">Press CMS · Copy Editor</p>
+        </a>
+      </div>
+
+      <div class="admin-status-wrap" id="statusWrap" hidden>
+        <span class="status-pill" id="sourcePill">Default</span>
+        <span class="dirty-pill" id="dirtyPill" hidden>Unsaved edits</span>
+      </div>
+
+      <div class="admin-actions" id="headerActions" hidden>
+        <a class="admin-btn ghost" href="/" target="_blank" rel="noopener noreferrer">View Site ↗</a>
+        <button type="button" class="admin-btn ghost" id="exportBtn">Export JSON</button>
+        <button type="button" class="admin-btn ghost danger-text" id="resetBtn">Reset Default</button>
+        <button type="button" class="admin-btn primary" id="publishBtn">Publish Changes</button>
+        <button type="button" class="admin-btn ghost" id="logoutBtn">Sign Out</button>
+      </div>
+    </div>
+  </header>
+
+  <main class="container admin-main">
+    <!-- Login Gate -->
+    <section class="login-gate" id="loginGate" hidden>
+      <div class="login-card">
+        <p class="eyebrow">Press Room Access</p>
+        <h1>Sign in to edit copy</h1>
+        <p class="login-note">
+          Changes publish straight to Cloudflare KV and update <strong>cuthriell.com</strong> at the edge with zero rebuild.
+        </p>
+
+        <div class="setup-banner" id="setupBanner" hidden></div>
+
+        <form id="loginForm" class="login-form">
+          <label class="field">
+            <span>Admin Passphrase</span>
+            <input type="password" id="passwordInput" autocomplete="current-password" required placeholder="Enter passphrase" />
+          </label>
+          <p class="form-error" id="loginError" hidden></p>
+          <button type="submit" class="btn btn-ink" id="loginSubmit">Unlock Press Room</button>
+        </form>
+      </div>
+    </section>
+
+    <!-- Editor Workspace -->
+    <section class="editor-shell" id="editorShell" hidden>
+      <div class="tabs-bar" role="tablist">
+        <button type="button" class="tab-btn is-active" data-tab="home" role="tab">About Page</button>
+        <button type="button" class="tab-btn" data-tab="projects" role="tab">Projects</button>
+        <button type="button" class="tab-btn" data-tab="resume" role="tab">Resume</button>
+        <button type="button" class="tab-btn" data-tab="global" role="tab">Global &amp; Links</button>
+        <span class="tabs-hint">Inline syntax: <code>*italic*</code> and <code>[label](https://url)</code> · Save with <code>⌘S</code></span>
+      </div>
+
+      <div id="tabPanels">
+        <div class="tab-panel" data-panel="home"></div>
+        <div class="tab-panel" data-panel="projects" hidden></div>
+        <div class="tab-panel" data-panel="resume" hidden></div>
+        <div class="tab-panel" data-panel="global" hidden></div>
+      </div>
+    </section>
+  </main>
+
+  <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
+
+  <script src="/admin/admin.js" defer></script>
+</body>
+</html>

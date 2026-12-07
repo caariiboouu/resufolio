@@ -15,8 +15,8 @@
   <header class="site-header">
     <div class="container bar">
       <a class="brand" href="/">
-        <p class="brand-name">Joel Cuthriell</p>
-        <p class="tagline">UI/UX Design · Web &amp; Systems</p>
+        <p class="brand-name" data-cms="global.brandName">Joel Cuthriell</p>
+        <p class="tagline" data-cms="global.tagline">UI/UX Design · Web &amp; Systems</p>
       </a>
       <a class="avatar-link" href="/" aria-label="Joel Cuthriell home">
         <img class="avatar" src="/jc.png" alt="Joel Cuthriell" />
@@ -33,20 +33,20 @@
 
   <main class="container">
     <section class="page-header ink-reveal">
-      <p class="eyebrow">Selected Work</p>
-      <h1>Projects &amp; Demonstrations</h1>
-      <p>
+      <p class="eyebrow" data-cms="projects.header.eyebrow">Selected Work</p>
+      <h1 data-cms-rich="projects.header.title">Projects &amp; Demonstrations</h1>
+      <p data-cms-rich="projects.header.lead">
         A mix of recent architecture and R&amp;D work alongside recorded walkthroughs of shipped interfaces, motion graphics, and experimental UI solutions.
       </p>
     </section>
 
     <!-- Recent Engineering & R&D -->
     <div class="section-heading ink-reveal">
-      <h2>Current Focus &amp; R&amp;D</h2>
-      <span>2025 – Present</span>
+      <h2 data-cms="projects.rdHeading">Current Focus &amp; R&amp;D</h2>
+      <span data-cms="projects.rdSpan">2025 – Present</span>
     </div>
 
-    <div class="rd-grid">
+    <div class="rd-grid" data-cms-list="projects.rdCards">
       <article class="rd-card ink-reveal">
         <p class="rd-kicker">Enterprise Web Architecture</p>
         <h3>Platform Architecture &amp; Performance</h3>
@@ -82,11 +82,11 @@
 
     <!-- Recorded Demos & Shipped UI Archive -->
     <div class="section-heading ink-reveal">
-      <h2>Shipped Interfaces &amp; Video Demos</h2>
-      <span>Interactive Archive</span>
+      <h2 data-cms="projects.demosHeading">Shipped Interfaces &amp; Video Demos</h2>
+      <span data-cms="projects.demosSpan">Interactive Archive</span>
     </div>
 
-    <div class="projects-grid">
+    <div class="projects-grid" data-cms-list="projects.demos">
       <section class="project featured ink-reveal">
         <video controls preload="metadata">
           <source src="/videos/Introducing the CommunityCare Connect Mobile App.mp4" type="video/mp4" />
@@ -181,19 +181,19 @@
     <footer class="site-footer">
       <div class="footer-inner">
         <div class="footer-lead">
-          <h2>Want the full career timeline?</h2>
-          <p>Download the PDF portfolio or read the structured resume.</p>
+          <h2 data-cms="projects.footer.heading">Want the full career timeline?</h2>
+          <p data-cms-rich="projects.footer.body">Download the PDF portfolio or read the structured resume.</p>
         </div>
         <div class="footer-meta">
           <div class="footer-links">
             <a href="/resume/">Resume</a>
             <a href="/portfolio-joel-cuthriell.pdf" target="_blank" rel="noopener noreferrer">Portfolio PDF</a>
-            <a href="mailto:joel@cuthriell.com">joel@cuthriell.com</a>
+            <a href="mailto:joel@cuthriell.com" data-cms-href="mailto:global.email" data-cms="global.email">joel@cuthriell.com</a>
           </div>
         </div>
       </div>
       <div class="colophon-note">
-        <span>Joel Cuthriell · Oklahoma City, OK</span>
+        <span data-cms-colophon-left>Joel Cuthriell · Oklahoma City, OK</span>
         <span>Selected Work Archive</span>
       </div>
     </footer>
