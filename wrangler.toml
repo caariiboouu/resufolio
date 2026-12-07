@@ -2,8 +2,6 @@ name = "resufolio"
 pages_build_output_dir = "site"
 compatibility_date = "2026-12-01"
 
-# Bind a Cloudflare KV namespace named CONTENT_KV in Cloudflare Pages
-# (or uncomment below with your real namespace id for wrangler CLI deploys):
-# [[kv_namespaces]]
-# binding = "CONTENT_KV"
-# id = ""
+[[kv_namespaces]]
+binding = "CONTENT_KV"
+id = "05ecf23bed7749cfb3843f97fd1f7716"
