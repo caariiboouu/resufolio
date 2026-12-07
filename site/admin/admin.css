@@ -2,6 +2,10 @@
    Press CMS Admin Panel Styles
    ========================================================================== */
 
+[hidden] {
+  display: none !important;
+}
+
 .admin-body {
   min-height: 100vh;
 }
@@ -13,6 +17,8 @@
 }
 
 .admin-bar {
+  position: relative;
+  z-index: 1;
   display: flex;
   flex-wrap: wrap;
   align-items: center;

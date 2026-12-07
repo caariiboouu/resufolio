@@ -1,16 +1,15 @@
 /* ==========================================================================
    press.js — XIV-Inspired Paper & Ink Bleed + Evaporate Engine
-   - Zero FOUT / FOUC: waits for document.fonts.ready (capped at 450ms) while
-     the synchronous <head> boot class holds ink hidden on clean rag paper.
-   - Woodcut Plates (.ink-plate): WebGL1 port of XIV's `cardInkSaturate` AND
-     `cardInkEvaporate` shaders:
-       * Entering: thick cores bleed in first, ragged capillary front,
-         shrinking wet blur, saturation overshoot -> native crisp <img>.
-       * Leaving: thin hatching lifts off first, solid cores last, ragged
-         drying front, remaining ink lightens -> clean blank paper.
-   - All Text (.ink-text): Matching SVG capillary saturate & evaporate filter
-     as blocks enter and leave the viewport continuously while scrolling up
-     and down.
+   - Zero FOUT / FOUC: first paint is pure warm rag paper (#E7DECA) while
+     waiting for document.fonts.ready (capped at 450ms).
+   - Ink Blocks (.ink-bg): Organic cotton-fiber cloud-mask capillary soak &
+     evaporation for dark masthead, pillars band, dark plates, R&D cards, and
+     elevated cotton sheets—decoupled from foreground text/plates so two-pass
+     printing (dark block first, cream ink & engraving second) runs cleanly.
+   - Woodcut Plates (.ink-plate): WebGL1 port of XIV's `cardInkSaturate` and
+     `cardInkEvaporate` shaders.
+   - All Text & Logo (.ink-text): Matching SVG capillary saturate & evaporate
+     filter continuously as elements scroll in and out of the viewport.
    - Zero idle GPU cost once settled or evaporated; respects reduced motion.
    ========================================================================== */
 
@@ -49,7 +48,172 @@
   }
 
   // =========================================================================
-  // 1. SVG CAPILLARY SATURATE & EVAPORATE FOR LIVE HTML TEXT
+  // 1. SVG ORGANIC CLOUD-MASK INK BLEED / EVAPORATE FOR SOLID BLOCKS (.ink-bg)
+  // =========================================================================
+
+  function createBlockInkFilter(seed) {
+    const defs = ensureFilterDefs();
+    const id = `press-blk-f-${++filterCounter}`;
+
+    const filter = document.createElementNS(SVG_NS, "filter");
+    filter.setAttribute("id", id);
+    filter.setAttribute("x", "-4%");
+    filter.setAttribute("y", "-8%");
+    filter.setAttribute("width", "108%");
+    filter.setAttribute("height", "116%");
+    filter.setAttribute("color-interpolation-filters", "sRGB");
+
+    const turb = document.createElementNS(SVG_NS, "feTurbulence");
+    turb.setAttribute("type", "fractalNoise");
+    turb.setAttribute("baseFrequency", "0.016 0.021");
+    turb.setAttribute("numOctaves", "3");
+    turb.setAttribute("seed", String(Math.floor(seed)));
+    turb.setAttribute("result", "cloud");
+
+    const cm = document.createElementNS(SVG_NS, "feColorMatrix");
+    cm.setAttribute("in", "cloud");
+    cm.setAttribute("type", "matrix");
+    cm.setAttribute(
+      "values",
+      "0 0 0 0 0  0 0 0 0 0  0 0 0 0 0  1 0 0 0 0"
+    );
+    cm.setAttribute("result", "cloudA");
+
+    const transfer = document.createElementNS(SVG_NS, "feComponentTransfer");
+    transfer.setAttribute("in", "cloudA");
+    transfer.setAttribute("result", "maskRaw");
+    const fA = document.createElementNS(SVG_NS, "feFuncA");
+    fA.setAttribute("type", "linear");
+    fA.setAttribute("slope", "4.4");
+    fA.setAttribute("intercept", "-4.0");
+    transfer.appendChild(fA);
+
+    const blur = document.createElementNS(SVG_NS, "feGaussianBlur");
+    blur.setAttribute("in", "maskRaw");
+    blur.setAttribute("stdDeviation", "4.5");
+    blur.setAttribute("result", "softMask");
+
+    const disp = document.createElementNS(SVG_NS, "feDisplacementMap");
+    disp.setAttribute("in", "SourceGraphic");
+    disp.setAttribute("in2", "cloud");
+    disp.setAttribute("scale", "8");
+    disp.setAttribute("xChannelSelector", "R");
+    disp.setAttribute("yChannelSelector", "G");
+    disp.setAttribute("result", "wicked");
+
+    const comp = document.createElementNS(SVG_NS, "feComposite");
+    comp.setAttribute("in", "wicked");
+    comp.setAttribute("in2", "softMask");
+    comp.setAttribute("operator", "in");
+
+    filter.appendChild(turb);
+    filter.appendChild(cm);
+    filter.appendChild(transfer);
+    filter.appendChild(blur);
+    filter.appendChild(disp);
+    filter.appendChild(comp);
+    defs.appendChild(filter);
+
+    return {
+      id,
+      update(q) {
+        // q = 0 (bare rag paper) -> 1 (fully saturated solid block)
+        const inv = 1 - q;
+        const slope = 2.8 + 1.8 * inv;
+        const intercept = -3.95 + 4.95 * q;
+        const blurMask = 4.5 * inv * (1 - q * 0.25);
+        const edgeDisp = 8.5 * inv * inv;
+
+        fA.setAttribute("slope", slope.toFixed(3));
+        fA.setAttribute("intercept", intercept.toFixed(3));
+        blur.setAttribute("stdDeviation", blurMask.toFixed(2));
+        disp.setAttribute("scale", edgeDisp.toFixed(2));
+      },
+      destroy() {
+        if (filter.parentNode) filter.parentNode.removeChild(filter);
+      },
+    };
+  }
+
+  function animateInkBlock(el, mode, delayMs = 0, durationMs = 960) {
+    const cur = el.getAttribute("data-ink-bg");
+    if (mode === "in" && (cur === "done" || cur === "bleeding")) return;
+    if (mode === "out" && (cur === "pending" || cur === "evaporating")) return;
+
+    let startFrac = 0;
+    if (typeof el._inkVis === "number") {
+      startFrac = mode === "in" ? el._inkVis : 1 - el._inkVis;
+    }
+
+    if (el._bgInkCancel) {
+      el._bgInkCancel();
+      el._bgInkCancel = null;
+    }
+
+    let rafId = 0;
+    let timerId = 0;
+    let filterObj = null;
+    let stopped = false;
+
+    const cleanup = (finalState) => {
+      stopped = true;
+      if (timerId) clearTimeout(timerId);
+      if (rafId) cancelAnimationFrame(rafId);
+      if (filterObj) {
+        filterObj.destroy();
+        filterObj = null;
+      }
+      el.style.filter = "";
+      el.style.willChange = "";
+      if (finalState) {
+        el.setAttribute("data-ink-bg", finalState);
+        el._inkVis = finalState === "done" ? 1 : 0;
+      }
+    };
+
+    el._bgInkCancel = () => cleanup(null);
+    el.setAttribute("data-ink-bg", mode === "in" ? "pending" : "evaporating");
+
+    const startAnim = () => {
+      if (stopped) return;
+      filterObj = createBlockInkFilter(Math.random() * 900 + 17);
+      const initQ = mode === "in" ? startFrac : 1 - startFrac;
+      filterObj.update(initQ);
+
+      el.style.willChange = "filter, opacity";
+      el.style.filter = `url(#${filterObj.id})`;
+      el.setAttribute("data-ink-bg", mode === "in" ? "bleeding" : "evaporating");
+
+      const remaining = Math.max(180, durationMs * (1 - startFrac));
+      const startTime = performance.now();
+
+      function tick(now) {
+        if (stopped) return;
+        const raw = Math.min(1, (now - startTime) / remaining);
+        const t = startFrac + (1 - startFrac) * raw;
+        const eased =
+          t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2.2) / 2;
+        const q = mode === "in" ? eased : 1 - eased;
+        el._inkVis = Math.max(0, Math.min(1, q));
+        filterObj.update(el._inkVis);
+
+        if (raw < 1) {
+          rafId = requestAnimationFrame(tick);
+        } else {
+          cleanup(mode === "in" ? "done" : "pending");
+          el._bgInkCancel = null;
+        }
+      }
+
+      rafId = requestAnimationFrame(tick);
+    };
+
+    if (delayMs > 0) timerId = setTimeout(startAnim, delayMs);
+    else startAnim();
+  }
+
+  // =========================================================================
+  // 2. SVG CAPILLARY SATURATE & EVAPORATE FOR LIVE HTML TEXT & LOGO (.ink-text)
   // =========================================================================
 
   function createTextInkFilter(seed, isDark) {
@@ -107,11 +271,6 @@
 
     return {
       id,
-      /**
-       * mode === "in"  : q goes 0 (blank) -> 1 (crisp ink), wet bleed & overshoot
-       * mode === "out" : p goes 0 (crisp ink) -> 1 (evaporated), thin serifs lift
-       *                  first along ragged dry front, remaining ink lightens.
-       */
       update(progress, mode) {
         if (mode === "in") {
           const q = progress;
@@ -134,13 +293,9 @@
           fG.setAttribute("slope", sStr);
           fB.setAttribute("slope", sStr);
         } else {
-          // Evaporate: p = 0 (full ink) -> 1 (gone)
           const p = progress;
-          // Ragged drying front expands as ink lifts off fibers
           const dispScale = 5.4 * Math.pow(p, 0.85);
           const blurStd = 1.9 * p;
-          // High contrast erosion lifts thin serifs first, thick stems last,
-          // while lightening remaining alpha smoothly to 0.
           const lighten = 1 - 0.32 * p;
           const alphaSlope = (1 + 2.0 * Math.pow(p, 0.75)) * lighten;
           const alphaIntercept = -2.65 * Math.pow(p, 1.15);
@@ -150,7 +305,6 @@
           fA.setAttribute("slope", alphaSlope.toFixed(3));
           fA.setAttribute("intercept", alphaIntercept.toFixed(3));
 
-          // Slightly pale/chalky as ink lifts off stock
           const rgbSlope = isDark ? 1 - 0.15 * p : 1 + 0.12 * p;
           const sStr = rgbSlope.toFixed(3);
           fR.setAttribute("slope", sStr);
@@ -179,7 +333,6 @@
       return;
     }
 
-    // Grab current visibility fraction if reversing mid-flight
     let startFrac = 0;
     if (typeof el._inkVis === "number") {
       startFrac = mode === "in" ? el._inkVis : 1 - el._inkVis;
@@ -239,7 +392,6 @@
               ? 2.2 * t * t
               : 1 - (Math.pow(1 - t, 2.5) * 0.55) / Math.pow(0.55, 2.5);
         } else {
-          // Gentle ease-in-out lift
           eased = t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2;
         }
         const prog = Math.max(0, Math.min(1, eased));
@@ -257,15 +409,12 @@
       rafId = requestAnimationFrame(tick);
     };
 
-    if (delayMs > 0) {
-      timerId = setTimeout(startAnim, delayMs);
-    } else {
-      startAnim();
-    }
+    if (delayMs > 0) timerId = setTimeout(startAnim, delayMs);
+    else startAnim();
   }
 
   // =========================================================================
-  // 2. WEBGL CAPILLARY SATURATE & EVAPORATE FOR WOODCUT PLATES (.ink-plate)
+  // 3. WEBGL CAPILLARY SATURATE & EVAPORATE FOR WOODCUT PLATES (.ink-plate)
   // =========================================================================
 
   const VERT_SRC = `
@@ -284,7 +433,7 @@
     uniform float uProgress;
     uniform float uSeed;
     uniform float uIsDark;
-    uniform float uMode; // 0.0 = saturate (in), 1.0 = evaporate (out)
+    uniform float uMode;
     varying vec2 vUv;
 
     float hash21(vec2 p) {
@@ -325,7 +474,6 @@
       float density = localDensity(vUv, 4.5);
       float edge = 0.065;
 
-      // EVAPORATE (XIV cardInkEvaporate): thin hatching lifts first, thick cores last
       if (uMode > 0.5) {
         if (base.a < 0.015) {
           gl_FragColor = vec4(0.0);
@@ -340,7 +488,6 @@
         return;
       }
 
-      // SATURATE (XIV cardInkSaturate): thick cores first, ragged wet capillary bleed
       float q = clamp(uProgress, 0.0, 1.0);
       float bleedPx = 3.8 * (1.0 - q) * (1.0 - q * 0.35);
       vec3 bleedRgb = base.rgb;
@@ -504,7 +651,6 @@
       gl.uniform1f(gl.getUniformLocation(prog, "uMode"), mode === "out" ? 1.0 : 0.0);
 
       const uProgress = gl.getUniformLocation(prog, "uProgress");
-      // Draw initial frame before swapping img opacity to avoid 1-frame blink
       gl.clear(gl.COLOR_BUFFER_BIT);
       gl.uniform1f(uProgress, startFrac);
       gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
@@ -590,7 +736,7 @@
   }
 
   // =========================================================================
-  // 3. CONTINUOUS BIDIRECTIONAL SCROLL OBSERVER (IN -> BLEED, OUT -> EVAPORATE)
+  // 4. TWO-PASS PRESS LIFECYCLE (BLOCKS FIRST -> INK & PLATES OVER TOP)
   // =========================================================================
 
   function waitForFonts(maxMs) {
@@ -604,7 +750,6 @@
   }
 
   function isProtectedBoundary(el) {
-    // Keep masthead inked while at top of page, and footer inked while at bottom
     if (el.closest("header.site-header") && window.scrollY < 70) {
       return true;
     }
@@ -623,8 +768,14 @@
   }
 
   function startPress() {
+    const blocks = Array.from(document.querySelectorAll(".ink-bg"));
     const plates = Array.from(document.querySelectorAll(".ink-plate"));
     const textTargets = Array.from(document.querySelectorAll(".ink-text, .ink-reveal"));
+
+    blocks.forEach((b) => {
+      b.setAttribute("data-ink-bg", "pending");
+      b._inkVis = 0;
+    });
 
     plates.forEach((p, idx) => {
       p.setAttribute("data-ink-state", "pending");
@@ -646,31 +797,58 @@
       el._inkVis = 0;
     });
 
-    // Release boot curtain now that fonts are ready & every element is armed
+    // Release boot curtain now that fonts are ready & every layer is armed
     docEl.classList.remove("press-boot");
 
-    // Choreographed initial viewport intro
-    let initialStep = 0;
+    // Pass 1: Dark/cotton ink blocks visible in initial viewport soak into the paper
+    let blockStep = 0;
+    blocks.forEach((b) => {
+      if (isInActiveBand(b) || isProtectedBoundary(b)) {
+        animateInkBlock(b, "in", blockStep * 140, 960);
+        blockStep += 1;
+      }
+    });
+
+    // Pass 2: Text, logo, and plates bloom cleanly on top
+    let textStep = 0;
     textTargets.forEach((el) => {
       if (isInActiveBand(el) || isProtectedBoundary(el)) {
-        animateInkText(el, "in", initialStep * 105, 1100);
-        initialStep += 1;
+        const extra = isOnDarkStock(el) ? 140 : 40;
+        animateInkText(el, "in", extra + textStep * 90, 1080);
+        textStep += 1;
       }
     });
 
     plates.forEach((p, idx) => {
       if (isInActiveBand(p)) {
-        animateInkPlate(p, "in", (idx + 1) * 13.7, 130);
+        const extra = p.dataset.stock === "dark" ? 200 : 140;
+        animateInkPlate(p, "in", (idx + 1) * 13.7, extra);
       }
     });
 
-    // Wait until initial intro starts before attaching leave-evaporation observer
     let observerReady = false;
     setTimeout(() => {
       observerReady = true;
-    }, 180);
+    }, 200);
 
-    // Bidirectional scroll observer: middle 88% band = saturated; outer 6% edge = evaporate!
+    // Block observer (uses slightly looser margin for tall panels like Resume)
+    const blockObserver = new IntersectionObserver(
+      (entries) => {
+        if (!observerReady) return;
+        entries.forEach((entry) => {
+          const b = entry.target;
+          if (entry.isIntersecting || isProtectedBoundary(b)) {
+            animateInkBlock(b, "in", 0, 940);
+          } else {
+            // Let inner cream ink begin evaporating just before the dark block lifts
+            animateInkBlock(b, "out", 90, 620);
+          }
+        });
+      },
+      { threshold: 0, rootMargin: "-5% 0px -5% 0px" }
+    );
+    blocks.forEach((b) => blockObserver.observe(b));
+
     const textObserver = new IntersectionObserver(
       (entries) => {
         if (!observerReady) return;
@@ -678,7 +856,8 @@
         entries.forEach((entry) => {
           const el = entry.target;
           if (entry.isIntersecting || isProtectedBoundary(el)) {
-            animateInkText(el, "in", enterWave * 80, 980);
+            const delay = (isOnDarkStock(el) ? 130 : 0) + enterWave * 75;
+            animateInkText(el, "in", delay, 980);
             enterWave += 1;
           } else {
             animateInkText(el, "out", 0, 560);
@@ -696,7 +875,8 @@
           const plate = entry.target;
           const idx = plates.indexOf(plate);
           if (entry.isIntersecting) {
-            animateInkPlate(plate, "in", (idx + 1) * 13.7 + Math.random() * 15, 40);
+            const delay = plate.dataset.stock === "dark" ? 150 : 40;
+            animateInkPlate(plate, "in", (idx + 1) * 13.7 + Math.random() * 15, delay);
           } else {
             animateInkPlate(plate, "out", (idx + 1) * 19.3, 0);
           }
@@ -706,7 +886,7 @@
     );
     plates.forEach((p) => plateObserver.observe(p));
 
-    // Safety scroll listener for very top (header) & very bottom (footer)
+    // Boundary safety listener for very top (header) & very bottom (footer)
     let scrollTicking = false;
     window.addEventListener(
       "scroll",
@@ -716,8 +896,11 @@
         requestAnimationFrame(() => {
           scrollTicking = false;
           if (window.scrollY < 70) {
+            blocks.forEach((b) => {
+              if (b.closest("header.site-header")) animateInkBlock(b, "in", 0, 760);
+            });
             textTargets.forEach((el) => {
-              if (el.closest("header.site-header")) animateInkText(el, "in", 0, 700);
+              if (el.closest("header.site-header")) animateInkText(el, "in", 100, 720);
             });
           }
           const distBottom =
@@ -732,23 +915,31 @@
       { passive: true }
     );
 
-    // Colophon "Re-ink page" button replays both visible text and plates!
+    // Colophon "Re-ink page" button replays blocks, text, logo, and plates!
     const reinkBtn = document.querySelector("[data-reink-all]");
     if (reinkBtn) {
       reinkBtn.addEventListener("click", () => {
+        const visBlocks = blocks.filter((b) => isInActiveBand(b) || isProtectedBoundary(b));
         const visPlates = plates.filter(isInActiveBand);
         const visText = textTargets.filter((el) => isInActiveBand(el) || isProtectedBoundary(el));
+
+        visBlocks.forEach((b, i) => {
+          if (b._bgInkCancel) b._bgInkCancel();
+          b.setAttribute("data-ink-bg", "pending");
+          b._inkVis = 0;
+          animateInkBlock(b, "in", i * 110, 920);
+        });
         (visPlates.length ? visPlates : plates).forEach((p, i) => {
           if (p._inkCancel) p._inkCancel();
           p.setAttribute("data-ink-state", "pending");
           p._inkVis = 0;
-          animateInkPlate(p, "in", Math.random() * 100, i * 140);
+          animateInkPlate(p, "in", Math.random() * 100, 140 + i * 140);
         });
         visText.forEach((el, i) => {
           if (el._textInkCancel) el._textInkCancel();
           el.setAttribute("data-ink-text", "pending");
           el._inkVis = 0;
-          animateInkText(el, "in", i * 75, 920);
+          animateInkText(el, "in", 110 + i * 70, 920);
         });
       });
     }

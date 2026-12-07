@@ -109,6 +109,7 @@ export function renderRdCards(cards) {
     .map(
       (c) => `
       <article class="rd-card">
+        <div class="ink-bg" aria-hidden="true"></div>
         <div class="ink-text">
           <p class="rd-kicker">${escapeHtml(c.kicker)}</p>
           <h3>${escapeHtml(c.title)}</h3>
@@ -127,6 +128,7 @@ export function renderDemos(demos) {
       if (d.featured) {
         return `
       <section class="project featured">
+        <div class="ink-bg" aria-hidden="true"></div>
         <video controls preload="metadata">
           <source src="${videoSrc}" type="video/mp4" />
         </video>
@@ -139,6 +141,7 @@ export function renderDemos(demos) {
       }
       return `
       <section class="project">
+        <div class="ink-bg" aria-hidden="true"></div>
         <video controls preload="metadata">
           <source src="${videoSrc}" type="video/mp4" />
         </video>
