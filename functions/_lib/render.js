@@ -157,7 +157,7 @@ export function renderCapabilities(caps) {
   return caps
     .map(
       (c) => `
-          <div class="skill-group">
+          <div class="skill-group ink-text">
             <h3>${escapeHtml(c.title)}</h3>
             <p>${renderRichInline(c.body)}</p>
           </div>`
@@ -174,7 +174,7 @@ export function renderExperience(jobs) {
         .map((b) => `<li>${renderRichInline(b)}</li>`)
         .join("");
       return `
-        <div class="job">
+        <div class="job ink-text">
           <div class="job-row">
             <h3>${escapeHtml(j.role)}</h3>
             <p class="dates">${escapeHtml(j.dates)}</p>

@@ -425,6 +425,8 @@ header.site-header nav a[aria-current="page"]::after {
 
 .press-ready .ink-text[data-ink-text="bleeding"],
 .press-ready .ink-reveal[data-ink-text="bleeding"],
+.press-ready .ink-text[data-ink-text="evaporating"],
+.press-ready .ink-reveal[data-ink-text="evaporating"],
 .press-ready .ink-text[data-ink-text="done"],
 .press-ready .ink-reveal[data-ink-text="done"] {
   opacity: 1;
