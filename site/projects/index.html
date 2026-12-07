@@ -3,23 +3,28 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Projects - Joel Cuthriell</title>
+  <title>Projects — Joel Cuthriell</title>
   <link rel="icon" type="image/x-icon" href="/favicon.ico" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=DM+Sans:ital,opsz,wght@0,9..40,400..700;1,9..40,400..600&family=JetBrains+Mono:wght@400;500;600&family=Newsreader:ital,opsz,wght@0,6..72,400..600;1,6..72,400..500&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="/styles.css" />
-  <meta name="description" content="View my latest projects and demos showcasing UX/UI design and development work." />
+  <meta name="description" content="Selected UI/UX design, web architecture, native app, motion graphics, and systems engineering work by Joel Cuthriell." />
 </head>
 <body>
   <header class="site-header">
     <div class="container bar">
       <a class="brand" href="/">
-        <h1>Joel Cuthriell</h1>
-        <p class="tagline">UI / UX / Design / Development</p>
+        <p class="brand-name">Joel Cuthriell</p>
+        <p class="tagline">UI/UX Design · Web &amp; Systems</p>
       </a>
-      <a class="avatar-link" href="/"><img class="avatar" src="/jc.png" alt="Joel Cuthriell, a UX Specialist" /></a>
-      <nav>
+      <a class="avatar-link" href="/" aria-label="Joel Cuthriell home">
+        <img class="avatar" src="/jc.png" alt="Joel Cuthriell" />
+      </a>
+      <nav aria-label="Primary">
         <ul>
           <li><a href="/">About</a></li>
-          <li><a href="/projects/">Projects</a></li>
+          <li><a href="/projects/" aria-current="page">Projects</a></li>
           <li><a href="/resume/">Resume</a></li>
         </ul>
       </nav>
@@ -27,79 +32,173 @@
   </header>
 
   <main class="container">
-    <h1 class="page-title">Projects</h1>
-
-    <section class="project">
-      <video controls preload="metadata">
-        <source src="/videos/Introducing the CommunityCare Connect Mobile App.mp4" type="video/mp4" />
-      </video>
-      <h2>CommunityCare Connect Mobile App Announcement</h2>
-      <ul><li>Created in Adobe Premier</li><li>Advertised on social media and beyond</li></ul>
-      <p class="extended">In this project I was given creative control over the direction and visual solutions in this video. Transitions, timing, and how each element is presented.</p>
+    <section class="page-header ink-reveal">
+      <p class="eyebrow">Selected Work</p>
+      <h1>Projects &amp; Demonstrations</h1>
+      <p>
+        A mix of recent architecture and R&amp;D work alongside recorded walkthroughs of shipped interfaces, motion graphics, and experimental UI solutions.
+      </p>
     </section>
 
-    <section class="project">
-      <video controls preload="metadata">
-        <source src="/videos/ccok-member.mp4" type="video/mp4" />
-      </video>
-      <h2>CCOK Member Portal</h2>
-      <ul><li>Built with Angular, Bootstrap, animated SVG charts</li></ul>
-      <p class="extended">Much of my work in this portal is in the cohesiveness of the layout and design, the charts, and many of the layouts seen in this walkthrough.</p>
-    </section>
+    <!-- Recent Engineering & R&D -->
+    <div class="section-heading ink-reveal">
+      <h2>Current Focus &amp; R&amp;D</h2>
+      <span>2025 – Present</span>
+    </div>
 
-    <section class="project">
-      <video controls preload="metadata">
-        <source src="/videos/drive-reorganizer.mp4" type="video/mp4" />
-      </video>
-      <h2>Drive Reorganizer</h2>
-      <ul><li>Built with Google Drive, Python and Redis/Celery</li></ul>
-      <p class="extended">I architected the data solutions for TPC Studios for their reserve of client files, this drive organizer project is entirely of my own making, and serves to tidy up drives to get around the limitations of Google Drive's service, allowing for easy team access.</p>
-    </section>
+    <div class="rd-grid">
+      <article class="rd-card ink-reveal">
+        <p class="rd-kicker">Enterprise Web Architecture</p>
+        <h3>Platform Architecture &amp; Performance</h3>
+        <p>
+          Leading web architecture, caching strategy, and front-end engineering for a large financial services marketing platform—accelerating page loads, modernizing CMS infrastructure, and coordinating vendor integrations.
+        </p>
+      </article>
 
-    <section class="project">
-      <video controls preload="metadata">
-        <source src="/videos/price-comparison.mp4" type="video/mp4" />
-      </video>
-      <h2>Price Comparison Tool</h2>
-      <ul><li>Built with Angular, Bootstrap</li></ul>
-      <p class="extended">This was my first major UX project at CCOK. Much of the flow of the application had already been built, but I was responsible for API integration and refinement. One of the most significant features I added is the map functionality. This is a government mandated feature and all of the required parts were arranged, the core of my proposal was simply to extend what was required to a valuable feature that benefits the user.</p>
-    </section>
+      <article class="rd-card ink-reveal">
+        <p class="rd-kicker">iOS · SwiftUI · Metal</p>
+        <h3>Tactile Scanner App &amp; Paper/Ink Press Engine</h3>
+        <p>
+          Designing and building a native iOS utility with a procedural Metal paper-and-ink rendering system, capillary ink-swap transitions, and a multi-frame on-device OCR and refinement pipeline.
+        </p>
+      </article>
 
-    <section class="project">
-      <video controls preload="metadata">
-        <source src="/videos/responsive-stuffed-tables.mp4" type="video/mp4" />
-      </video>
-      <h2>Responsive Stuffed Tables</h2>
-      <ul><li>Built with CSS Grid Level 2</li></ul>
-      <p class="extended">This is an experimental solution to overstuffed tables. They expand horizontally on hover.</p>
-    </section>
+      <article class="rd-card ink-reveal">
+        <p class="rd-kicker">C++20 · Systems &amp; Porting</p>
+        <h3>Static Recompilation &amp; Cross-Platform Runtime</h3>
+        <p>
+          Porting legacy x86 software to native ARM and x86_64 targets via static recompilation—profiling hot loops, batching GPU draw calls, and building companion web tools for asset customization.
+        </p>
+      </article>
 
-    <section class="project">
-      <video controls preload="metadata">
-        <source src="/videos/tucker.mp4" type="video/mp4" />
-      </video>
-      <h2>Tucker Tennis</h2>
-      <ul><li>Built with Wordpress, Foundation</li></ul>
-      <p class="extended">This is one of the more sophisticated Wordpress sites I've created, a custom template, custom post types, and a full custom form on the admin panel for the owner to be able to make changes.</p>
-    </section>
+      <article class="rd-card ink-reveal">
+        <p class="rd-kicker">Real-Time Graphics · WebGL</p>
+        <h3>Hybrid 3D-to-Voxel Tactical Engine</h3>
+        <p>
+          Exploring an art-directed engine that authors assets as 3D meshes and renders them through a crisp voxel lattice—benchmarking native Godot and Three.js/TypeScript pipelines toward 120fps on mobile hardware.
+        </p>
+      </article>
+    </div>
 
-    <section class="project">
-      <video controls preload="metadata">
-        <source src="/videos/useraccesswalkthrough.mp4" type="video/mp4" />
-      </video>
-      <h2>User Access Walkthrough</h2>
-      <ul><li>Built with Angular, Bootstrap</li></ul>
-      <p class="extended">This walkthrough demonstrates the user access management system with role-based permissions and seamless navigation flow.</p>
-    </section>
+    <!-- Recorded Demos & Shipped UI Archive -->
+    <div class="section-heading ink-reveal">
+      <h2>Shipped Interfaces &amp; Video Demos</h2>
+      <span>Interactive Archive</span>
+    </div>
 
-    <section class="project">
-      <video controls preload="metadata">
-        <source src="/videos/virtual-id-card.mp4" type="video/mp4" />
-      </video>
-      <h2>Virtual ID Card Responsiveness</h2>
-      <ul><li>Built with Angular, Bootstrap</li></ul>
-      <p class="extended">This is a side by side demonstration of the value of proper responsive layout. Left is after right is before.</p>
-    </section>
+    <div class="projects-grid">
+      <section class="project featured ink-reveal">
+        <video controls preload="metadata">
+          <source src="/videos/Introducing the CommunityCare Connect Mobile App.mp4" type="video/mp4" />
+        </video>
+        <div>
+          <p class="project-meta">Motion Graphics · Adobe Premiere</p>
+          <h3>CommunityCare Connect Mobile App Launch</h3>
+          <p>
+            Directed and produced the launch spot for social and broadcast distribution, owning visual pacing, transitions, and motion language from storyboard to final cut.
+          </p>
+        </div>
+      </section>
+
+      <section class="project ink-reveal">
+        <video controls preload="metadata">
+          <source src="/videos/ccok-member.mp4" type="video/mp4" />
+        </video>
+        <p class="project-meta">Angular · Bootstrap · Animated SVG</p>
+        <h3>CCOK Member Portal</h3>
+        <p>
+          Led layout cohesion, responsive structure, and custom animated SVG data visualizations across the healthcare member dashboard.
+        </p>
+      </section>
+
+      <section class="project ink-reveal">
+        <video controls preload="metadata">
+          <source src="/videos/price-comparison.mp4" type="video/mp4" />
+        </video>
+        <p class="project-meta">Angular · API Integration · Mapping UX</p>
+        <h3>Healthcare Price Comparison Tool</h3>
+        <p>
+          Integrated pricing APIs and refined a government-mandated cost estimator—adding interactive map search to turn a compliance requirement into a genuinely useful patient tool.
+        </p>
+      </section>
+
+      <section class="project ink-reveal">
+        <video controls preload="metadata">
+          <source src="/videos/drive-reorganizer.mp4" type="video/mp4" />
+        </video>
+        <p class="project-meta">Python · Redis · Celery · Google Drive API</p>
+        <h3>Automated Drive Reorganizer</h3>
+        <p>
+          Architected and built a background worker pipeline for TPC Studios to normalize and reorganize large client file archives around Google Drive’s structural limits.
+        </p>
+      </section>
+
+      <section class="project ink-reveal">
+        <video controls preload="metadata">
+          <source src="/videos/virtual-id-card.mp4" type="video/mp4" />
+        </video>
+        <p class="project-meta">Responsive Design · Before &amp; After</p>
+        <h3>Virtual ID Card Responsiveness</h3>
+        <p>
+          Side-by-side comparison showing the impact of disciplined responsive layout engineering on dense member credentials (refactored build on the left, legacy layout on the right).
+        </p>
+      </section>
+
+      <section class="project ink-reveal">
+        <video controls preload="metadata">
+          <source src="/videos/responsive-stuffed-tables.mp4" type="video/mp4" />
+        </video>
+        <p class="project-meta">CSS Grid Level 2 · Experimental UI</p>
+        <h3>Responsive Stuffed Tables</h3>
+        <p>
+          An experimental CSS Grid pattern for data-heavy tables that stay scannable in tight viewports and smoothly expand focused columns on interaction.
+        </p>
+      </section>
+
+      <section class="project ink-reveal">
+        <video controls preload="metadata">
+          <source src="/videos/useraccesswalkthrough.mp4" type="video/mp4" />
+        </video>
+        <p class="project-meta">Angular · Role-Based Access UX</p>
+        <h3>User Access Management Walkthrough</h3>
+        <p>
+          End-to-end interface flow for managing role-based permissions cleanly without forcing administrators through fragmented multi-page forms.
+        </p>
+      </section>
+
+      <section class="project ink-reveal">
+        <video controls preload="metadata">
+          <source src="/videos/tucker.mp4" type="video/mp4" />
+        </video>
+        <p class="project-meta">WordPress · Custom CMS Architecture</p>
+        <h3>Tucker Tennis Academy</h3>
+        <p>
+          Custom-built WordPress theme with structured custom post types and tailored admin editing tools so staff can manage schedules and content cleanly without touching code.
+        </p>
+      </section>
+    </div>
+
+    <footer class="site-footer">
+      <div class="footer-inner">
+        <div class="footer-lead">
+          <h2>Want the full career timeline?</h2>
+          <p>Download the PDF portfolio or read the structured resume.</p>
+        </div>
+        <div class="footer-meta">
+          <div class="footer-links">
+            <a href="/resume/">Resume</a>
+            <a href="/portfolio-joel-cuthriell.pdf" target="_blank" rel="noopener noreferrer">Portfolio PDF</a>
+            <a href="mailto:joel@cuthriell.com">joel@cuthriell.com</a>
+          </div>
+        </div>
+      </div>
+      <div class="colophon-note">
+        <span>Joel Cuthriell · Oklahoma City, OK</span>
+        <span>Selected Work Archive</span>
+      </div>
+    </footer>
   </main>
+
+  <script src="/press.js" defer></script>
 </body>
 </html>
