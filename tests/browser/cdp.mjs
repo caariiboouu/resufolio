@@ -78,6 +78,10 @@ class Page {
     });
   }
 
+  on(method, fn) {
+    this.listeners.set(method, [...(this.listeners.get(method) || []), fn]);
+  }
+
   once(method, timeoutMs = 15000) {
     return new Promise((resolve, reject) => {
       const t = setTimeout(() => reject(new Error(`timeout waiting for ${method}`)), timeoutMs);
@@ -175,7 +179,8 @@ export async function launchBrowser({ width = 1280, height = 900, args = [] } = 
   }
   if (!port) throw new Error("Chrome did not start (no DevToolsActivePort)");
 
-  async function open(path, { preload, blockUrls } = {}) {
+  // delayUrls: [{ match: "substring", ms }] holds matching requests for ms.
+  async function open(path, { preload, blockUrls, delayUrls } = {}) {
     const target = await (
       await fetch(`http://127.0.0.1:${port}/json/new?about:blank`, { method: "PUT" })
     ).json();
@@ -192,6 +197,20 @@ export async function launchBrowser({ width = 1280, height = 900, args = [] } = 
     if (blockUrls) {
       await page.send("Network.enable");
       await page.send("Network.setBlockedURLs", { urls: blockUrls });
+    }
+    if (delayUrls) {
+      // Hold matching requests (e.g. plate images) for a fixed time, so the
+      // rest of the page loads normally while those arrive late.
+      page.on("Fetch.requestPaused", (p) => {
+        const rule = delayUrls.find((d) => p.request.url.includes(d.match));
+        setTimeout(
+          () => page.send("Fetch.continueRequest", { requestId: p.requestId }).catch(() => {}),
+          rule ? rule.ms : 0
+        );
+      });
+      await page.send("Fetch.enable", {
+        patterns: delayUrls.map((d) => ({ urlPattern: `*${d.match}*` })),
+      });
     }
     const loaded = page.once("Page.loadEventFired");
     await page.send("Page.navigate", { url: base + path });

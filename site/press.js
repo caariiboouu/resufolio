@@ -730,14 +730,53 @@
     },
   });
 
-  function waitForFonts(maxMs) {
-    if (!document.fonts || !document.fonts.ready) {
-      return Promise.resolve();
-    }
-    return Promise.race([
-      document.fonts.ready,
-      new Promise((resolve) => setTimeout(resolve, maxMs)),
-    ]);
+  // Load intro: per-kind durations (~1.5x the old timed animations).
+  const INTRO_MS = { text: 1400, block: 1300, plate: 1700 };
+
+  // Resolves once fonts are loaded and every plate image is decoded (a failed
+  // image counts as settled), or after capMs so a slow asset never leaves the
+  // page blank.
+  function whenReady(capMs = 2500) {
+    const imgs = Array.from(document.querySelectorAll(".ink-plate .ink-stage img"));
+    let platesDecoded = 0;
+    let timedOut = false;
+    const fonts = document.fonts && document.fonts.ready ? document.fonts.ready : Promise.resolve();
+    const plates = imgs.map((img) =>
+      (img.decode ? img.decode() : Promise.resolve()).then(
+        () => { platesDecoded += 1; },
+        () => {}
+      )
+    );
+    const cap = new Promise((resolve) =>
+      setTimeout(() => { timedOut = true; resolve(); }, capMs)
+    );
+    return Promise.race([Promise.all([fonts, ...plates]), cap]).then(() => ({
+      fontsLoaded: !document.fonts || document.fonts.status === "loaded",
+      platesDecoded,
+      platesTotal: imgs.length,
+      timedOut,
+    }));
+  }
+
+  // Inks `list` in from blank, staggered in list order; scroll position still
+  // caps how far each one goes (see effectiveTarget).
+  function startIntro(list, staggerMs) {
+    const now = performance.now();
+    list.forEach((item, i) => {
+      item.vis = 0;
+      applyInk(item);
+      item.intro = { start: now + i * staggerMs, dur: INTRO_MS[item.kind] };
+    });
+    wake();
+  }
+
+  function onScreenByTop() {
+    const vh = window.innerHeight;
+    return items
+      .map((item) => ({ item, r: item.box.getBoundingClientRect() }))
+      .filter(({ item, r }) => item.target > 0 && r.bottom > 0 && r.top < vh)
+      .sort((a, b) => a.r.top - b.r.top)
+      .map(({ item }) => item);
   }
 
   // Reads every item's rect and sets its target ink level + phase. Items more
@@ -772,7 +811,8 @@
   }
 
   function effectiveTarget(item, now) {
-    return item.target;
+    if (!item.intro) return item.target;
+    return Math.min(item.target, M.introClock(now - item.intro.start, item.intro.dur));
   }
 
   let rafId = 0;
@@ -796,6 +836,10 @@
 
     let busy = false;
     for (const item of items) {
+      if (item.intro) {
+        if (now - item.intro.start >= item.intro.dur) item.intro = null;
+        else busy = true;
+      }
       const eff = effectiveTarget(item, now);
       if (item.vis !== eff) {
         item.vis = M.smoothToward(item.vis, eff, dt);
@@ -854,23 +898,44 @@
   }
 
   function startPress() {
-    getSharedGL();
+    const ctx = getSharedGL();
     buildPrebakedGrainUri();
     items = buildItems();
-    items.forEach((item) => setState(item, "pending"));
+    items.forEach((item) => {
+      setState(item, "pending");
+      // Upload decoded plate textures now so the first ink frame doesn't stall.
+      if (ctx && item.kind === "plate") {
+        const img = plateImg(item);
+        if (img && img.complete && img.naturalWidth > 0) getPlateTexture(ctx, img);
+      }
+    });
 
     docEl.classList.remove("press-boot");
 
     window.addEventListener("scroll", onViewportChange, { passive: true });
     window.addEventListener("resize", onViewportChange, { passive: true });
 
+    const reinkBtn = document.querySelector("[data-reink-all]");
+    if (reinkBtn) {
+      reinkBtn.addEventListener("click", () => {
+        measure();
+        startIntro(onScreenByTop(), 65);
+      });
+    }
+    items.forEach((item) => {
+      if (item.kind !== "plate") return;
+      item.box.title = "Click to re-ink plate";
+      item.box.addEventListener("click", () => startIntro([item], 0));
+    });
+
     measure();
-    wake();
+    startIntro(onScreenByTop(), 90);
     dbg.ready = true;
   }
 
   function boot() {
-    waitForFonts(420).then(() => {
+    whenReady().then((gate) => {
+      dbg.gate = gate;
       requestAnimationFrame(startPress);
     });
   }

@@ -188,3 +188,143 @@ test("no-WebGL fallback shows content", async () => {
     await noGl.close();
   }
 });
+
+// ---- Ready-gated intro, re-ink, plate click (Task 3) ----
+
+const onScreen = (items, vh = VH) => items.filter((i) => i.bottom > 0 && i.top <= 0.8 * vh);
+
+test("intro waits for fonts and decoded plates", async () => {
+  const page = await browser.open("/");
+  await page.waitFor("window.__pressDebug && __pressDebug.ready", 8000);
+  const gate = await page.eval("__pressDebug.gate");
+  assert.ok(gate, "gate result should be recorded");
+  assert.ok(gate.platesTotal > 0);
+  assert.ok(
+    gate.timedOut || (gate.fontsLoaded && gate.platesDecoded === gate.platesTotal),
+    JSON.stringify(gate)
+  );
+  await page.close();
+});
+
+const EARLY_INK_SAMPLER = `
+  window.__early = { frames: 0, violations: [] };
+  (function loop() {
+    requestAnimationFrame(() => {
+      const d = window.__pressDebug;
+      if (d) {
+        window.__early.frames++;
+        const imgs = Array.from(document.querySelectorAll(".ink-plate .ink-stage img"));
+        const notReady =
+          (document.fonts && document.fonts.status !== "loaded") ||
+          imgs.some((img) => !img.complete);
+        const timedOut = d.gate && d.gate.timedOut;
+        if (notReady && !timedOut) {
+          const maxVis = d.snapshot().reduce((m, i) => Math.max(m, i.vis), 0);
+          if (maxVis > 0) window.__early.violations.push(maxVis);
+        }
+      }
+      if (!d || !d.ready || window.__early.frames < 400) loop();
+    });
+  })();
+`;
+
+test("nothing is inked before fonts and plates are ready", async () => {
+  const page = await browser.open("/", {
+    preload: EARLY_INK_SAMPLER,
+    // Plates arrive ~1.2s late; fonts/CSS/JS load normally (gate cap is 2.5s).
+    delayUrls: [{ match: "/illustrations/plate-", ms: 1200 }],
+  });
+  await page.waitFor("window.__pressDebug && __pressDebug.ready", 8000);
+  await sleep(500);
+  const early = await page.eval("window.__early");
+  assert.ok(early.frames > 0);
+  assert.deepEqual(early.violations.slice(0, 5), [], "ink started before the page was ready");
+  await page.close();
+});
+
+test("intro inks everything on screen, slower than before", async () => {
+  const page = await browser.open("/");
+  await page.waitFor("window.__pressDebug && __pressDebug.ready", 8000);
+  await sleep(1000);
+  const mid = onScreen(await snap(page)).filter((i) => !i.pinned);
+  assert.ok(mid.some((i) => i.vis < 1), "intro should still be running after 1s");
+  await sleep(2500);
+  await settle(page);
+  assertAllInked(onScreen(await snap(page)), "after intro");
+  assert.deepEqual(page.exceptions, []);
+  await page.close();
+});
+
+test("scrolling during intro follows scroll", async () => {
+  const page = await browser.open("/");
+  await page.waitFor("window.__pressDebug && __pressDebug.ready", 8000);
+  await sleep(200);
+  await page.scrollTo(1500);
+  await sleep(2500);
+  await settle(page);
+  const items = await snap(page);
+  assertAllInked(
+    items.filter((i) => i.top >= 0.12 * VH && i.bottom <= 0.8 * VH),
+    "inside the clear zone"
+  );
+  const above = items.filter((i) => !i.pinned && i.bottom < 0);
+  assert.ok(above.length > 0);
+  assert.deepEqual(above.filter((i) => i.vis !== 0), [], "items above the screen should be blank");
+  assert.deepEqual(page.exceptions, []);
+  await page.close();
+});
+
+test("blocked plate image does not stall intro", async () => {
+  const page = await browser.open("/", { blockUrls: ["*plate-1-hero*"] });
+  await page.waitFor("window.__pressDebug && __pressDebug.ready", 3000);
+  const gate = await page.eval("__pressDebug.gate");
+  assert.ok(gate, "gate result should be recorded");
+  assert.equal(gate.platesDecoded, gate.platesTotal - 1);
+  await sleep(2500);
+  await settle(page);
+  assert.deepEqual(page.exceptions, []);
+  await page.close();
+});
+
+test("re-ink replays the intro on screen", async () => {
+  const page = await openReady();
+  await page.eval(
+    `document.querySelector("[data-reink-all]").scrollIntoView({ block: "center", behavior: "instant" })`
+  );
+  await settle(page);
+  const before = await snap(page);
+  await page.eval(`document.querySelector("[data-reink-all]").click()`);
+  await sleep(300);
+  const after = await snap(page);
+  assert.ok(
+    before.some((i, k) => i.vis === 1 && !i.pinned && i.bottom > 0 && i.top < VH && after[k].vis < 1),
+    "re-ink should restart the bleed on items that were fully inked"
+  );
+  await sleep(2700);
+  await settle(page);
+  assertAllInked(
+    (await snap(page)).filter((i) => i.top >= 0.12 * VH && i.bottom <= 0.8 * VH),
+    "after re-ink"
+  );
+  assert.deepEqual(page.exceptions, []);
+  await page.close();
+});
+
+test("plate click re-inks that plate only", async () => {
+  const page = await openReady();
+  const before = await snap(page);
+  const p = before.findIndex((i) => i.kind === "plate" && i.vis === 1 && i.top >= 0 && i.bottom <= VH);
+  assert.ok(p >= 0, "need a fully visible plate");
+  const n = before.slice(0, p).filter((i) => i.kind === "plate").length;
+  await page.eval(`document.querySelectorAll(".ink-plate")[${n}].querySelector(".ink-stage").click()`);
+  await sleep(250);
+  const during = await snap(page);
+  assert.ok(during[p].vis < 1, "clicked plate should re-ink");
+  const others = during.filter((i, k) => k !== p && before[k].vis === 1);
+  assert.deepEqual(others.filter((i) => i.vis !== 1), [], "other items should stay inked");
+  await sleep(2000);
+  await settle(page);
+  assert.equal((await snap(page))[p].vis, 1);
+  assert.deepEqual(page.exceptions, []);
+  await page.close();
+});
