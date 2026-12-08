@@ -797,6 +797,12 @@
   // then bleed back in with the intro duration.
   const DEINK_MS = 900;
   const BLANK_HOLD_MS = 150;
+  // Navigation: on-screen content lifts to paper before the next page is
+  // fetched (liftPage), each item a little after the one above it.
+  const LIFT_MS = 500;
+  const LIFT_STAGGER_MS = 30;
+  const LIFT_STAGGER_CAP_MS = 150;
+  const LIFT_MAX_MS = 1500;
 
   // Resolves once fonts are loaded and every plate image is decoded (a failed
   // image counts as settled), or after capMs so a slow asset never leaves the
@@ -870,6 +876,10 @@
     for (const item of items) {
       if (item.pinned) {
         item.target = 1;
+        continue;
+      }
+      if (item.held) {
+        item.target = 0;
         continue;
       }
       const r = item.box.getBoundingClientRect();
@@ -956,6 +966,10 @@
         const t = item.intro.elapsed - item.intro.delay;
         const total = item.intro.outDur + item.intro.hold + item.intro.dur;
         if (t >= total) {
+          if (item.intro.lift) {
+            item.held = true;
+            item.target = 0;
+          }
           item.intro = null;
           item.phaseOverride = null;
         } else {
@@ -992,6 +1006,10 @@
     for (const item of holding) if (stepItem(item, dt)) busy = true;
     for (const item of waiting) if (stepItem(item, dt)) busy = true;
 
+    if (lifting && items.every((item) => item.pinned || (item.vis === 0 && !item.intro))) {
+      lifting();
+    }
+
     if (busy || measureQueued) {
       rafId = requestAnimationFrame(tick);
     } else {
@@ -1020,24 +1038,25 @@
       res: null,
       state: null,
       drawn: { vis: -1, phase: "" },
+      held: false, // kept blank: lifted for navigation, or waiting for its intro
     };
   }
 
-  function buildItems() {
+  function buildItems(root) {
     const list = [];
-    document.querySelectorAll(".ink-bg").forEach((el, i) => {
+    root.querySelectorAll(".ink-bg").forEach((el, i) => {
       if (el.parentElement) list.push(makeItem(el, "block", el.parentElement, i * 9.1 + 7.1));
     });
-    document.querySelectorAll(".ink-plate").forEach((el, i) => {
+    root.querySelectorAll(".ink-plate").forEach((el, i) => {
       const stage = el.querySelector(".ink-stage");
       if (stage && stage.querySelector("img")) {
         list.push(makeItem(el, "plate", stage, (i + 1) * 13.7 + 7.3));
       }
     });
-    document.querySelectorAll(".ink-mark").forEach((el) => {
+    root.querySelectorAll(".ink-mark").forEach((el) => {
       if (el.querySelector("img")) list.push(makeItem(el, "mark", el, 4.2));
     });
-    document.querySelectorAll(".ink-text, .ink-reveal").forEach((el, i) => {
+    root.querySelectorAll(".ink-text, .ink-reveal").forEach((el, i) => {
       list.push(makeItem(el, "text", el, i));
     });
     return list;
@@ -1046,7 +1065,7 @@
   function startPress() {
     const lite = useCssInk();
     const ctx = lite ? null : getSharedGL();
-    items = buildItems();
+    items = buildItems(document);
     items.forEach((item) => {
       setState(item, "pending");
       // Upload decoded plate textures now so the first ink frame doesn't stall.
@@ -1061,7 +1080,18 @@
     window.addEventListener("scroll", onViewportChange, { passive: true });
     window.addEventListener("resize", onViewportChange, { passive: true });
 
-    const reinkBtn = document.querySelector("[data-reink-all]");
+    wireContent(document);
+
+    measure();
+    startIntro(onScreenByTop(), 90);
+    navHooks.leave = liftPage;
+    navHooks.enter = enterPage;
+    dbg.ready = true;
+  }
+
+  // Plate clicks and the re-ink button inside root (the page, or a new main).
+  function wireContent(root) {
+    const reinkBtn = root.querySelector("[data-reink-all]");
     if (reinkBtn) {
       reinkBtn.addEventListener("click", () => {
         measure();
@@ -1069,13 +1099,116 @@
       });
     }
     items.forEach((item) => {
-      if (item.kind !== "plate") return;
+      if (item.kind !== "plate" || !root.contains(item.box)) return;
       item.box.addEventListener("click", () => replayInk(item));
     });
+  }
 
+  // ---- Lift and print around a page swap (hooks for section 5) ----
+
+  let lifting = null; // resolves the page lift in progress
+  let enterGen = 0;
+
+  // Order the old page's on-screen ink lifts in when you navigate away.
+  // `list` arrives sorted top to bottom, and each item starts lifting
+  // LIFT_STAGGER_MS after the one before it (capped at LIFT_STAGGER_CAP_MS).
+  // TODO(Joel): a taste call. Top-down reads like the press peeling the
+  // sheet; list.reverse() drains the page upward into the header; sorting by
+  // distance from the clicked link makes the ink retreat from your click.
+  function liftOrder(list) {
+    return list;
+  }
+
+  // Lifts every unpinned item to blank paper; resolves when the page is
+  // blank, or after LIFT_MAX_MS so navigation never waits on a slow frame.
+  function liftPage() {
     measure();
-    startIntro(onScreenByTop(), 90);
-    dbg.ready = true;
+    const vh = window.innerHeight;
+    const shown = items
+      .filter((item) => !item.pinned && item.vis > 0)
+      .map((item) => ({ item, r: item.box.getBoundingClientRect() }))
+      .filter(({ r }) => r.bottom > 0 && r.top < vh)
+      .sort((a, b) => a.r.top - b.r.top)
+      .map(({ item }) => item);
+    const order = liftOrder(shown);
+    for (const item of items) {
+      if (item.pinned || order.includes(item)) continue;
+      item.intro = null;
+      item.held = true;
+      item.target = 0;
+      if (item.vis !== 0 || item.res) {
+        item.vis = 0;
+        applyInk(item);
+      }
+    }
+    order.forEach((item, i) => {
+      item.intro = {
+        elapsed: 0,
+        delay: Math.min(i * LIFT_STAGGER_MS, LIFT_STAGGER_CAP_MS),
+        from: item.vis,
+        outDur: LIFT_MS,
+        hold: 0,
+        dur: 0,
+        lift: true,
+      };
+    });
+    return new Promise((resolve) => {
+      const done = () => {
+        if (lifting !== done) return;
+        lifting = null;
+        resolve();
+      };
+      lifting = done;
+      setTimeout(done, LIFT_MAX_MS);
+      wake();
+    });
+  }
+
+  // Swaps the engine onto a new <main>. Runs in the same task as htmx's swap,
+  // so the new content is pending (hidden) before it can ever be painted;
+  // it prints once its images decode, like a first visit.
+  function enterPage(main) {
+    if (lifting) lifting();
+    for (const item of items) {
+      if (item.pinned) continue;
+      releaseInk(item);
+      if (isPlate(item)) freePlateTexture(item);
+    }
+    const fresh = buildItems(main);
+    fresh.forEach((item) => {
+      item.held = true;
+      setState(item, "pending");
+    });
+    items = items.filter((item) => item.pinned).concat(fresh);
+    wireContent(main);
+    const gen = ++enterGen;
+    whenDecoded(main, 2500).then(() => {
+      if (gen !== enterGen) return;
+      const ctx = useCssInk() ? null : getSharedGL();
+      fresh.forEach((item) => {
+        item.held = false;
+        const img = isPlate(item) && plateImg(item);
+        if (ctx && img && img.complete && img.naturalWidth > 0) getPlateTexture(ctx, img);
+      });
+      measure();
+      startIntro(onScreenByTop().filter((item) => !item.pinned), 90);
+    });
+  }
+
+  function whenDecoded(root, capMs) {
+    const imgs = Array.from(root.querySelectorAll(".ink-plate .ink-stage img, .ink-mark img"));
+    const decoded = Promise.all(
+      imgs.map((img) => (img.decode ? img.decode() : Promise.resolve()).catch(() => {}))
+    );
+    return Promise.race([decoded, new Promise((resolve) => setTimeout(resolve, capMs))]);
+  }
+
+  function freePlateTexture(item) {
+    const img = plateImg(item);
+    const tex = sharedGL && img && sharedGL.texCache.get(img);
+    if (!tex) return;
+    sharedGL.gl.deleteTexture(tex);
+    sharedGL.texCache.delete(img);
   }
 
   // =========================================================================
@@ -1108,6 +1241,17 @@
     document.querySelectorAll("header nav a").forEach((a) => {
       if (routeOf(a.href) === here) a.setAttribute("aria-current", "page");
       else a.removeAttribute("aria-current");
+    });
+  }
+
+  // Detached video keeps downloading (and holding a connection) until it is
+  // garbage-collected; empty it as its page leaves.
+  function stopMedia(root) {
+    root.querySelectorAll("video, audio").forEach((media) => {
+      media.pause();
+      media.removeAttribute("src");
+      media.querySelectorAll("source").forEach((source) => source.remove());
+      media.load();
     });
   }
 
@@ -1152,6 +1296,7 @@
     body.addEventListener("htmx:afterSwap", () => {
       const next = document.querySelector("main");
       if (!next || next === main) return;
+      stopMedia(main);
       main = next;
       nav.swaps += 1;
       syncNavCurrent();

@@ -132,3 +132,155 @@ test("failed boosted fetch falls back to a full page load", async () => {
   assert.equal(await page.eval("document.title"), "Projects — Joel Cuthriell");
   await page.close();
 });
+
+test("media on the old page stops loading after a swap", async () => {
+  const page = await openReady("/projects/");
+  const n = await page.eval(`(window.__oldMedia = Array.from(document.querySelectorAll("main video, main audio"))).length`);
+  assert.ok(n > 0, "the projects page should have media");
+  await click(page, 'header nav a[href="/"]');
+  await waitForSwap(page, "/");
+  const states = await page.eval("window.__oldMedia.map((m) => m.networkState)");
+  // NETWORK_EMPTY: no source left, nothing downloading or holding a socket.
+  assert.deepEqual(states, new Array(n).fill(0), "detached media must stop downloading");
+  await page.close();
+});
+
+// ---- Task 2: lift the old page, print the new one ----
+
+const VH = 900;
+const snap = (page) => page.eval("__pressDebug.snapshot()");
+// Items resting in the middle of the viewport must be fully inked at idle.
+// Page content only: header items are always inked, which would hide a page
+// that never printed.
+const resting = (items) =>
+  items.filter((i) => !i.pinned && i.bottom >= 0.12 * VH && i.top <= 0.8 * VH);
+
+function assertInked(items, label) {
+  assert.ok(items.length > 0, `${label}: no items to check`);
+  const bad = items.filter((i) => i.vis !== 1);
+  assert.equal(bad.length, 0, `${label}: ${bad.length} not inked: ${JSON.stringify(bad.slice(0, 3))}`);
+}
+
+const AT_REQUEST = `document.addEventListener("htmx:beforeRequest", () => {
+  window.__atRequest = window.__pressDebug.snapshot();
+}, true);`;
+
+test("old content lifts before the request", async () => {
+  const page = await openReady("/", { preload: AT_REQUEST });
+  await click(page, 'header nav a[href="/projects/"]');
+  await waitForSwap(page, "/projects/");
+  const at = await page.eval("window.__atRequest");
+  assert.ok(at && at.length > 0, "no snapshot at request time");
+  const unpinned = at.filter((i) => !i.pinned);
+  const pinned = at.filter((i) => i.pinned);
+  assert.deepEqual(unpinned.filter((i) => i.vis !== 0), [], "old content must be blank before the fetch");
+  assert.ok(pinned.length > 0);
+  assert.deepEqual(pinned.filter((i) => i.vis !== 1), [], "the header stays inked");
+  await page.close();
+});
+
+const FIRST_FRAME = `document.addEventListener("htmx:afterSwap", () => {
+  requestAnimationFrame(() => {
+    const main = document.querySelector("main");
+    window.__shown = Array.from(main.querySelectorAll(".ink-text, .ink-reveal, .ink-bg, .ink-plate .ink-stage img"))
+      .filter((el) => getComputedStyle(el).opacity !== "0")
+      .map((el) => el.className || el.tagName);
+  });
+}, true);`;
+
+test("swapped content is never painted un-inked", async () => {
+  const page = await openReady("/", { preload: FIRST_FRAME });
+  await click(page, 'header nav a[href="/projects/"]');
+  await waitForSwap(page, "/projects/");
+  await page.waitFor("window.__shown", 4000);
+  assert.deepEqual(await page.eval("window.__shown"), [], "new content showed before it was inked");
+  await page.close();
+});
+
+test("new page inks in and plates still re-ink", async () => {
+  const page = await openReady("/");
+  await click(page, 'header nav a[href="/projects/"]');
+  await waitForSwap(page, "/projects/");
+  await page.waitFor("__pressDebug.idle", 8000);
+  await click(page, 'header nav a[href="/"]');
+  await waitForSwap(page, "/", 2);
+  await sleep(50);
+  await page.waitFor("__pressDebug.idle", 8000);
+  assertInked(resting(await snap(page)), "home after navigating back to it");
+
+  await page.eval(`(() => {
+    const s = document.querySelector(".ink-plate .ink-stage");
+    const r = s.getBoundingClientRect();
+    window.scrollTo({ top: r.top + scrollY - (innerHeight - r.height) / 2, behavior: "instant" });
+  })()`);
+  await sleep(50);
+  await page.waitFor("__pressDebug.idle", 8000);
+  const plateVis = `(() => {
+    const s = document.querySelector(".ink-plate .ink-stage").getBoundingClientRect();
+    return __pressDebug.snapshot().find((i) => i.kind === "plate" && Math.abs(i.top - s.top) < 1).vis;
+  })()`;
+  assert.equal(await page.eval(plateVis), 1);
+  await click(page, ".ink-plate .ink-stage");
+  await sleep(200);
+  assert.ok((await page.eval(plateVis)) < 1, "a plate click on the new page should lift it");
+  await page.waitFor("__pressDebug.idle", 8000);
+  assert.equal(await page.eval(plateVis), 1);
+
+  const leaks = await page.eval(`(() => {
+    const live = document.querySelectorAll("canvas.ink-canvas, canvas.ink-bg-canvas, .ink-masked").length +
+      Array.from(document.querySelectorAll("*")).filter((e) => (e.style.filter || "").includes("url(")).length;
+    return { live, holding: __pressDebug.snapshot().filter((i) => i.hasRes).length };
+  })()`);
+  assert.equal(leaks.live, leaks.holding, "live canvases/filters/masks must match items holding them");
+  assert.deepEqual(page.exceptions, []);
+  await page.close();
+});
+
+test("back restores the previous page fully inked", async () => {
+  const page = await openReady("/");
+  await click(page, 'header nav a[href="/projects/"]');
+  await waitForSwap(page, "/projects/");
+  await page.waitFor("__pressDebug.idle", 8000);
+  await page.eval("history.back()");
+  await waitForSwap(page, "/", 2);
+  await sleep(50);
+  await page.waitFor("__pressDebug.idle", 8000);
+  assert.equal(await page.eval(`Boolean(document.querySelector('main h1[data-cms-rich="home.hero.headline"]'))`), true);
+  assert.equal(await page.eval("document.title.includes('Joel Cuthriell')"), true);
+  assert.deepEqual(await currentNav(page), ["/"]);
+  const items = await snap(page);
+  assert.deepEqual(items.filter((i) => i.vis !== i.target), [], "every item settles at its scroll target");
+  assertInked(resting(items), "home after Back");
+  assert.deepEqual(page.exceptions, []);
+  await page.close();
+});
+
+test("a second click during a transition is ignored", async () => {
+  const page = await openReady("/");
+  await page.eval(`window.__requests = 0; document.body.addEventListener("htmx:beforeRequest", () => window.__requests++)`);
+  await click(page, 'header nav a[href="/projects/"]');
+  await sleep(50);
+  await click(page, 'header nav a[href="/resume/"]');
+  await waitForSwap(page, "/projects/");
+  await sleep(600);
+  const r = await page.eval(`({ path: location.pathname, swaps: __pressDebug.nav.swaps, requests: window.__requests })`);
+  assert.deepEqual(r, { path: "/projects/", swaps: 1, requests: 1 });
+  await page.close();
+});
+
+test("navigating from deep scroll lands at the top, inked", async () => {
+  const page = await openReady("/");
+  await page.eval("window.scrollTo({ top: document.documentElement.scrollHeight, behavior: 'instant' })");
+  await sleep(50);
+  await page.waitFor("__pressDebug.idle", 8000);
+  await click(page, 'footer a[href="/resume/"]');
+  await waitForSwap(page, "/resume/");
+  await sleep(50);
+  await page.waitFor("__pressDebug.idle", 8000);
+  assert.equal(await page.eval("Math.round(window.scrollY)"), 0);
+  const items = await snap(page);
+  assertInked(items.filter((i) => i.pinned), "header");
+  assertInked(resting(items), "resume after a deep-scroll navigation");
+  assert.deepEqual(page.exceptions, []);
+  await page.close();
+});
