@@ -99,21 +99,6 @@ test("introVis plays evaporate, hold, then bleed, and ends on the target", () =>
 
 // ---- Mask-frame ink (blocks, logo, and everything on phones) ----
 
-test("maskFrame holds a real frame for every partial ink level", () => {
-  const K = 24;
-  assert.equal(M.maskFrame(0, K), 0);
-  assert.equal(M.maskFrame(1, K), K);
-  assert.equal(M.maskFrame(0.001, K), 1, "a sliver of ink still shows frame 1");
-  assert.equal(M.maskFrame(0.999, K), K - 1, "nearly done is still masked");
-  assert.equal(M.maskFrame(0.5, K), 12);
-  let prev = 0;
-  for (let i = 0; i <= 100; i++) {
-    const k = M.maskFrame(i / 100, K);
-    assert.ok(k >= prev && k <= K, "frames advance with ink");
-    prev = k;
-  }
-});
-
 test("maskAlpha coverage tracks the ink level across the whole range", () => {
   const ranks = Array.from({ length: 2000 }, (_, i) => (i + 0.5) / 2000);
   for (const q of [0.04, 0.25, 0.5, 0.75, 0.96]) {
@@ -125,15 +110,41 @@ test("maskAlpha coverage tracks the ink level across the whole range", () => {
   assert.ok(M.maskAlpha(0.5, 0.5, 0.06) > 0 && M.maskAlpha(0.5, 0.5, 0.06) < 1, "soft edge");
 });
 
-test("layerCoverage splits ink so intersected independent layers multiply to it", () => {
-  for (const layers of [1, 2, 3]) {
-    for (const q of [0, 0.1, 0.5, 0.9, 1]) {
-      const p = M.layerCoverage(q, layers);
-      assert.ok(p >= q - 1e-12 && p <= 1, "each layer shows at least the total");
-      near(Math.pow(p, layers), q, 1e-9);
+test("layerFrames tracks the ink level by stepping one layer at a time", () => {
+  const K = 32;
+  assert.deepEqual(M.layerFrames(0, K), [0, 0]);
+  assert.deepEqual(M.layerFrames(1, K), [K, K]);
+  let prev = [0, 0];
+  const seen = new Set();
+  for (let i = 1; i < 2000; i++) {
+    const v = i / 2000;
+    const [a, b] = M.layerFrames(v, K);
+    assert.ok(a >= 1 && a <= K - 1 && b >= 1 && b <= K - 1, `frames in range at ${v}`);
+    assert.ok(a >= prev[0] && b >= prev[1], `a layer went backwards at ${v}: ink may only spread`);
+    assert.ok(a - b === 0 || a - b === 1, "the layers stay within one step of each other");
+    if (v >= 0.05 && v <= 0.95) {
+      assert.ok(Math.abs((a * b) / (K * K) - v) <= 1.2 / K, `coverage ${(a * b) / (K * K)} vs ${v}`);
     }
+    prev = [a, b];
+    seen.add(`${a},${b}`);
   }
-  assert.equal(M.layerCoverage(0.5, 1), 0.5);
+  assert.ok(seen.size >= 2 * K - 4, `only ${seen.size} distinct steps`);
+});
+
+test("maskLayerLists shows only frame a over frame b, intersecting once", () => {
+  const K = 8;
+  const L = M.maskLayerLists(3, 2, K, [720, 530]);
+  const size = L.size.split(", ");
+  const comp = L.composite.split(", ");
+  const wk = L.webkit.split(", ");
+  for (const list of [size, comp, wk]) assert.equal(list.length, 2 * (K - 1));
+  const shown = size.flatMap((s, i) => (s === "0px 0px" ? [] : [[i, s]]));
+  // Top stack is frames 1..K-1 at the first tile, then the bottom stack.
+  assert.deepEqual(shown, [[2, "720px 720px"], [K - 1 + 1, "530px 530px"]]);
+  // A 0x0 layer set to intersect would erase everything beneath it, so the
+  // one visible top-stack frame is the only one that cuts.
+  assert.deepEqual(comp.flatMap((c, i) => (c === "add" ? [] : [[i, c]])), [[2, "intersect"]]);
+  assert.deepEqual(wk.flatMap((c, i) => (c === "source-over" ? [] : [[i, c]])), [[2, "source-in"]]);
 });
 
 test("maskField is a uniform, deterministic rank field", () => {

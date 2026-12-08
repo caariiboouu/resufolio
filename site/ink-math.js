@@ -96,26 +96,47 @@
   // Frame k shows ink where the field's rank is above 1 - k/K, so coverage is
   // linear in the ink level by construction (no per-noise calibration).
 
-  // Frame to show for an ink level. 0 and K mean "no mask" (blank / crisp);
-  // any partial level keeps a real frame so the ends never pop.
-  function maskFrame(vis, K) {
-    if (vis <= 0) return 0;
-    if (vis >= 1) return K;
-    return Math.min(K - 1, Math.max(1, Math.round(vis * K)));
-  }
-
   // Mask alpha for a texel of rank r in [0, 1] at coverage q, with a soft
   // edge `soft` wide in rank space (keeps upscaled frames from aliasing).
   function maskAlpha(r, q, soft) {
     return clamp01((r - (1 - q)) / soft + 0.5);
   }
 
-  // Coverage for each of `layers` independent mask layers so that their
-  // intersection covers q: p^layers = q. Ink only shows where every layer
-  // agrees, so a blot repeats only at the tiles' common multiple, far off
-  // screen, while the total ink stays exactly q.
-  function layerCoverage(q, layers) {
-    return Math.pow(clamp01(q), 1 / layers);
+  // Frames [a, b] for the two intersected mask layers at ink level vis.
+  // Ink shows only where both layers agree, so coverage is (a/K)(b/K) and a
+  // blot repeats only at the tiles' common multiple, far off screen. The
+  // layers take turns stepping (a leads b by at most one frame): twice as
+  // many visible steps as moving both, each half as big, and neither layer
+  // ever goes backwards, so ink only spreads.
+  function layerFrames(vis, K) {
+    if (vis <= 0) return [0, 0];
+    if (vis >= 1) return [K, K];
+    const s = Math.min(2 * K - 2, Math.max(2, Math.round(2 * K * Math.sqrt(vis))));
+    return [Math.ceil(s / 2), Math.floor(s / 2)];
+  }
+
+  // Inline mask lists for an element wearing the whole frame stack: frames
+  // 1..K-1 at tiles[0] (CSS lists the top layer first), then 1..K-1 at
+  // tiles[1]. The image list never changes once set, because WebKit blanks a
+  // masked block for a frame or two whenever its mask images change; a step
+  // changes only which layers have a size. Layers composite bottom-up: the
+  // bottom stack adds up to frame b and frame a intersects it. A 0x0 layer is
+  // empty, so it must add; set to intersect it would erase everything below.
+  function maskLayerLists(a, b, K, tiles) {
+    const size = [];
+    const composite = [];
+    const webkit = [];
+    for (let g = 0; g < 2; g++) {
+      const on = g === 0 ? a : b;
+      const tile = `${tiles[g]}px ${tiles[g]}px`;
+      for (let k = 1; k < K; k++) {
+        const cut = g === 0 && k === on;
+        size.push(k === on ? tile : "0px 0px");
+        composite.push(cut ? "intersect" : "add");
+        webkit.push(cut ? "source-in" : "source-over");
+      }
+    }
+    return { size: size.join(", "), composite: composite.join(", "), webkit: webkit.join(", ") };
   }
 
   function hash2(x, y, salt) {
@@ -217,9 +238,9 @@
     advanceElapsed,
     introVis,
     cssInk,
-    maskFrame,
     maskAlpha,
-    layerCoverage,
+    layerFrames,
+    maskLayerLists,
     maskField,
   };
   root.PressInkMath = api;

@@ -102,16 +102,21 @@ test("desktop block ink masks the live div", async () => {
     const cs = getComputedStyle(el);
     return {
       filter: el.style.filter || "",
-      mask: el.style.maskImage || el.style.webkitMaskImage || "",
-      maskSize: el.style.maskSize || el.style.webkitMaskSize || "",
+      masked: el.classList.contains("ink-masked"),
+      mask: cs.maskImage || cs.webkitMaskImage || "",
+      shown: (el.style.maskSize || el.style.webkitMaskSize || "")
+        .split(", ").filter((s) => s !== "0px 0px"),
+      cuts: (el.style.maskComposite || "").split(", ").filter((c) => c === "intersect").length,
       opacity: cs.opacity,
       bg: cs.backgroundImage,
       canvas: document.querySelectorAll("canvas.ink-bg-canvas").length,
     };
   })()`);
-  assert.match(info.mask, /url\("?blob:/, "block should wear a mask frame");
+  assert.equal(info.masked, true, "block should wear the mask frame stack");
+  assert.match(info.mask, /url\("?blob:/, "the stack is made of blob: frames");
   assert.equal(info.filter, "", "no SVG filter chain on blocks");
-  assert.equal(info.maskSize, "720px 720px, 530px 530px", "block blots come from two unrelated tiles");
+  assert.deepEqual(info.shown, ["720px 720px", "530px 530px"], "one frame per unrelated tile");
+  assert.equal(info.cuts, 1, "the two frames intersect");
   assert.equal(info.canvas, 0, "blocks must not blit a stand-in canvas");
   assert.equal(info.opacity, "1");
   assert.ok(info.bg && info.bg !== "none", `background missing: ${info.bg}`);
@@ -130,8 +135,7 @@ const MARK_SAMPLER = `
         const img = el && el.querySelector("img");
         if (mark && img) {
           if (el.querySelector("canvas")) window.__mark.canvas++;
-          const m = img.style.maskImage || img.style.webkitMaskImage || "";
-          if (mark.vis > 0.12 && mark.vis < 0.9 && m.includes("url(")) {
+          if (mark.vis > 0.12 && mark.vis < 0.9 && img.classList.contains("ink-masked")) {
             window.__mark.filtered++;
             window.__mark.opacity = getComputedStyle(img).opacity;
           }
@@ -154,7 +158,7 @@ test("desktop logo inks the live image", async () => {
     const img = document.querySelector(".ink-mark img");
     return {
       filter: img.style.filter || "",
-      mask: img.style.maskImage || img.style.webkitMaskImage || "",
+      mask: img.classList.contains("ink-masked") ? "ink-masked" : img.style.maskSize || "",
       clip: img.style.clipPath || "",
       canvas: document.querySelectorAll(".ink-mark canvas").length,
       opacity: getComputedStyle(img).opacity,
@@ -235,6 +239,77 @@ test("plate handoff has no blank frame", async () => {
   assert.deepEqual(h.violations.slice(0, 5), [], "plate went blank at handoff");
   assert.deepEqual(page.exceptions, []);
   await page.close();
+});
+
+// ---- Smooth mask ink: every painted frame, decoded ----
+
+// Runs the page's RAF clock at `slow` x real time so the screencast sees
+// every ink step.
+const slowClock = (slow) => `(() => {
+  const raf = window.requestAnimationFrame.bind(window);
+  let virt = 0, last = 0;
+  window.requestAnimationFrame = (cb) => raf((t) => {
+    if (last) virt += (t - last) * ${slow};
+    last = t;
+    cb(virt + 1000);
+  });
+})()`;
+
+// Mean luma of rows [y0, y1) of each JPEG frame, decoded in a browser tab.
+async function bandLuma(frames, y0, y1) {
+  const tab = await browser.open("/content.json");
+  const out = [];
+  for (let i = 0; i < frames.length; i += 40) {
+    const batch = JSON.stringify(frames.slice(i, i + 40));
+    out.push(...(await tab.eval(`Promise.all(${batch}.map(async (b64) => {
+      const blob = await (await fetch("data:image/jpeg;base64," + b64)).blob();
+      const bm = await createImageBitmap(blob);
+      const c = new OffscreenCanvas(bm.width, ${y1 - y0});
+      const ctx = c.getContext("2d");
+      ctx.drawImage(bm, 0, -${y0});
+      const d = ctx.getImageData(0, 0, bm.width, ${y1 - y0}).data;
+      let sum = 0;
+      for (let p = 0; p < d.length; p += 4) sum += 0.299 * d[p] + 0.587 * d[p + 1] + 0.114 * d[p + 2];
+      return sum / (d.length / 4);
+    }))`)));
+  }
+  await tab.close();
+  return out;
+}
+
+test("block ink never blinks and steps finely", async () => {
+  const page = await browser.open("/", { preload: slowClock(0.25) });
+  const frames = [];
+  page.on("Page.screencastFrame", (p) => {
+    page.send("Page.screencastFrameAck", { sessionId: p.sessionId });
+    frames.push(p.data);
+  });
+  await page.waitFor("window.__pressDebug && __pressDebug.ready", 8000);
+  await page.send("Page.startScreencast", {
+    format: "jpeg",
+    quality: 90,
+    everyNthFrame: 1,
+    maxWidth: 640,
+    maxHeight: 450,
+  });
+  await page.waitFor("__pressDebug.idle", 30000);
+  await sleep(200);
+  await page.send("Page.stopScreencast");
+  assert.deepEqual(page.exceptions, []);
+  await page.close();
+
+  // The header band (96 CSS px tall, half scale here) inks from paper to dark.
+  const luma = await bandLuma(frames, 2, 42);
+  assert.ok(luma[0] - luma[luma.length - 1] > 150, "header should ink from paper to dark");
+  const blinks = [];
+  let steps = 0;
+  for (let i = 1; i < luma.length; i++) {
+    const d = luma[i] - luma[i - 1];
+    if (d > 3) blinks.push([i, Math.round(luma[i - 1]), Math.round(luma[i])]);
+    if (d < -0.4) steps++;
+  }
+  assert.deepEqual(blinks, [], "ink must never flash back to paper mid-bleed");
+  assert.ok(steps >= 40, `header inked in only ${steps} visible steps`);
 });
 
 test("a missing ink-math.js leaves the page readable", async () => {
@@ -498,7 +573,7 @@ const JUMP_SAMPLER = `
           if ((el.style.filter || "").includes("url(")) window.__svgFilters++;
           const o = parseFloat(el.style.opacity);
           if (o > 0.08 && o < 0.92) window.__midOpacity++;
-          if ((el.style.maskImage || el.style.webkitMaskImage || "").includes("url(")) {
+          if (el.classList.contains("ink-masked")) {
             window.__masked++;
             if (getComputedStyle(el).opacity === "0") window.__hiddenMasked.push(el.className || el.tagName);
           }
@@ -542,7 +617,7 @@ test("phone intro inks without skipping ahead", async () => {
   })`);
   assert.equal(phoneInk.svg, 0, "phone ink must not use SVG filters");
   assert.equal(phoneInk.canvases, 0, "phone ink must not blit WebGL canvases");
-  assert.equal(phoneInk.gate.maskFrames, 23, "mask frames are built behind the gate");
+  assert.equal(phoneInk.gate.maskFrames, 31, "mask frames are built behind the gate");
   assert.ok(phoneInk.masked > 8, `expected inked mask frames, saw ${phoneInk.masked}`);
   assert.equal(phoneInk.mid, 0, "phone ink is a mask, not a fade");
   assert.deepEqual(phoneInk.hidden, [], "a masked element must be visible");

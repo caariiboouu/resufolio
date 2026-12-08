@@ -321,13 +321,15 @@
       const sizes = MASK_TILE[item.kind];
       const seed = Math.abs(item.seed);
       const off = (size, mul) => `${-Math.round((seed * mul) % size)}px`;
-      setMaskStyle(
-        el,
-        "",
-        sizes.map((sz) => `${sz}px ${sz}px`).join(", "),
-        sizes.map((sz, i) => `${off(sz, 97 + 40 * i)} ${off(sz, 61 + 29 * i)}`).join(", ")
-      );
-      item.res = { phone, maskEl: el, frame: 0, layers: sizes.length };
+      const pos = sizes.map((sz, i) => `${off(sz, 97 + 40 * i)} ${off(sz, 61 + 29 * i)}`);
+      // The class puts on the whole frame stack (see installMaskSheet); every
+      // layer starts 0x0, so the element starts blank.
+      el.classList.add("ink-masked");
+      el.style.webkitMaskPosition = el.style.maskPosition = [
+        ...new Array(MASK_K - 1).fill(pos[0]),
+        ...new Array(MASK_K - 1).fill(pos[1]),
+      ].join(", ");
+      item.res = { phone, maskEl: el, frame: -1, tiles: sizes };
       return true;
     }
     if (phone) {
@@ -372,7 +374,7 @@
     if (!res) return;
     item.res = null;
     if (res.maskEl) {
-      setMaskStyle(res.maskEl, "", "", "");
+      clearMask(res.maskEl);
       if (isPlate(item)) res.maskEl.style.opacity = "";
     } else if (res.css) {
       clearCssInk(item);
@@ -393,12 +395,17 @@
     const out = phaseOf(item) === "out";
 
     if (res.maskEl) {
-      // Each layer carries part of the ink so their intersection shows v.
-      const k = M.maskFrame(M.layerCoverage(v, res.layers), MASK_K);
-      if (k !== res.frame) {
-        res.frame = k;
-        const layer = `url("${maskFrames[k]}")`;
-        setMaskStyle(res.maskEl, new Array(res.layers).fill(layer).join(", "));
+      // The two layers take turns stepping; their intersection shows v.
+      const [a, b] = M.layerFrames(v, MASK_K);
+      const key = a * 1000 + b;
+      if (key !== res.frame) {
+        res.frame = key;
+        const lists = M.maskLayerLists(a, b, MASK_K, res.tiles);
+        const st = res.maskEl.style;
+        st.webkitMaskSize = st.maskSize = lists.size;
+        // Prefixed keywords for older WebKit, then the standard ones.
+        st.webkitMaskComposite = lists.webkit;
+        st.maskComposite = lists.composite;
       }
       // setState hides a plate's photo behind the WebGL blit; masked, it shows.
       if (isPlate(item) && res.maskEl.style.opacity !== "1") res.maskEl.style.opacity = "1";
@@ -658,13 +665,17 @@
   // 3b. PRE-RENDERED MASK FRAMES — blocks, the logo, and all ink on phones
   // =========================================================================
   // One tileable rank field (ink-math maskField) thresholded into MASK_K
-  // frames, built once behind the readiness gate. A step of ink swaps which
-  // cached, decoded image the element's CSS mask points at. That costs the
-  // same everywhere, unlike an SVG filter chain, which WebKit re-runs on the
-  // CPU for every attribute change (the phone stall-then-snap).
+  // frames, built once behind the readiness gate. A masked element wears all
+  // of them at once from one stylesheet rule, and a step of ink only changes
+  // which layer has a size (ink-math maskLayerLists). That costs the same
+  // everywhere, unlike an SVG filter chain, which WebKit re-runs on the CPU
+  // for every attribute change (the phone stall-then-snap). Swapping the
+  // mask image per step instead blinks: WebKit drops a masked block for a
+  // frame or two whenever its mask images change, and Chrome reloads a blob
+  // frame no element is still using (both read as a blink per step).
 
   const MASK_N = 256;
-  const MASK_K = 24;
+  const MASK_K = 32;
   const MASK_SOFT = 0.04;
   // CSS px for the two intersected mask layers per kind. Their sizes share
   // no small common multiple, so blots never visibly repeat; the logo is
@@ -721,21 +732,26 @@
       .then(() => urls, () => null);
   }
 
-  function setMaskStyle(el, image, size, position) {
+  // The frame stack, twice (one stack per tile size; ink-math
+  // maskLayerLists sets the matching sizes and composites). One rule keeps
+  // every frame referenced for the life of the page, so none is ever
+  // reloaded, and inline styles carry short lists instead of 62 images.
+  function installMaskSheet(urls) {
+    const stack = urls.slice(1).map((u) => `url("${u}")`);
+    const images = stack.concat(stack).join(", ");
+    const sheet = document.createElement("style");
+    sheet.textContent =
+      `.ink-masked{-webkit-mask-image:${images};mask-image:${images};` +
+      "-webkit-mask-repeat:repeat;mask-repeat:repeat;-webkit-mask-size:0 0;mask-size:0 0}";
+    document.head.appendChild(sheet);
+  }
+
+  function clearMask(el) {
+    el.classList.remove("ink-masked");
     const s = el.style;
-    s.webkitMaskImage = image;
-    s.maskImage = image;
-    if (size === undefined) return;
-    s.webkitMaskSize = size;
-    s.maskSize = size;
-    s.webkitMaskRepeat = size ? "repeat" : "";
-    s.maskRepeat = size ? "repeat" : "";
-    // The first layer is cut to the second (intersection). Prefixed for
-    // older WebKit, then the standard syntax where it is supported.
-    s.webkitMaskComposite = size ? "source-in, source-over" : "";
-    s.maskComposite = size ? "intersect, add" : "";
-    s.webkitMaskPosition = position;
-    s.maskPosition = position;
+    s.webkitMaskSize = s.maskSize = "";
+    s.webkitMaskPosition = s.maskPosition = "";
+    s.webkitMaskComposite = s.maskComposite = "";
   }
 
   function isOnDarkStock(el) {
@@ -794,7 +810,10 @@
     );
     // Mask frames decode here, not in the first ink frame. If they miss the
     // cap they still land later; until then phones fade and desktop blocks snap.
-    const masks = buildMaskFrames().then((urls) => { maskFrames = urls; });
+    const masks = buildMaskFrames().then((urls) => {
+      maskFrames = urls;
+      if (urls) installMaskSheet(urls);
+    });
     const cap = new Promise((resolve) =>
       setTimeout(() => { timedOut = true; resolve(); }, capMs)
     );
