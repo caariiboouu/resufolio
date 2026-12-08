@@ -90,8 +90,15 @@
 
     void main() {
       vec4 base = texture2D(uTex, vUv);
-      float n1 = valueNoise(vUv * 15.0 + uSeed);
-      float n2 = valueNoise(vUv * 46.0 + uSeed * 1.7) * 0.45;
+      const mat2 ROT = mat2(0.8, -0.6, 0.6, 0.8);
+      vec2 sOff = vec2(fract(uSeed * 0.1031), fract(uSeed * 0.1733)) * 37.0;
+      vec2 p0 = vUv * 12.5 + sOff;
+      float warp = valueNoise(p0 * 0.45 + 5.7);
+      float n1 = valueNoise(p0 + vec2(warp, -warp) * 0.65) * 0.62;
+      vec2 p1 = ROT * (vUv * 33.0) + sOff * 1.7;
+      float n2 = valueNoise(p1 + warp * 0.85) * 0.34;
+      float n3 = valueNoise(ROT * p1 * 2.15 + 3.1) * 0.18;
+      float grain = n1 + n2 + n3;
       float density = localDensity(vUv, 4.2);
       float edge = 0.065;
 
@@ -99,7 +106,7 @@
         if (base.a < 0.015) { gl_FragColor = vec4(0.0); return; }
         float p = clamp(uProgress, 0.0, 1.0);
         float radial = (0.5 - length(vUv - vec2(0.5))) * 0.20;
-        float t = clamp(mix(0.08, 0.80, density) + radial + 0.16 * (n1 + n2), 0.05, 0.94);
+        float t = clamp(mix(0.08, 0.80, density) + radial + 0.16 * grain, 0.05, 0.94);
         float keep = 1.0 - smoothstep(t - edge, t + edge, p);
         float outAlpha = base.a * keep * (1.0 - 0.30 * p);
         gl_FragColor = vec4(base.rgb * outAlpha, outAlpha);
@@ -128,7 +135,7 @@
       if (base.a < 0.015 && bleedAlpha < 0.015) { gl_FragColor = vec4(0.0); return; }
 
       float radial = length(vUv - vec2(0.5)) * 0.24;
-      float threshold = clamp(mix(0.72, 0.09, density) + radial + 0.16 * (n1 + n2), 0.05, 0.94);
+      float threshold = clamp(mix(0.72, 0.09, density) + radial + 0.16 * grain, 0.05, 0.94);
       float appear = smoothstep(threshold - edge, threshold + edge, q);
 
       float peak = 0.18 * 4.0 * q * (1.0 - q);
@@ -261,18 +268,26 @@
   const clampInt = (v, lo, hi) => Math.max(lo, Math.min(hi, Math.round(v)));
   const isPlate = (item) => item.kind === "plate" || item.kind === "mark";
   const plateImg = (item) => item.box.querySelector("img");
-  // Phones. WebKit runs SVG filter chains on the CPU and WebGL readback
-  // stalls, so phone ink is the pre-rendered mask frames (section 3b), with
-  // opacity + blur only as a fallback if the frames could not be built.
+  // Phones, plus desktop WebKit for text: WebKit runs SVG displacement filter
+  // chains on the CPU, whereas GPU-composited mask layers cost almost nothing.
+  const isWebKit =
+    typeof navigator === "object" &&
+    /AppleWebKit/.test(navigator.userAgent) &&
+    !/Chrome|Chromium|CriOS|Edg|Firefox|FxiOS|OPR/.test(navigator.userAgent);
+
   function useCssInk() {
     const narrow = window.innerWidth <= 640;
     const coarse = window.matchMedia && window.matchMedia("(pointer: coarse)").matches;
     return narrow || coarse;
   }
 
-  // Blocks and the logo use mask frames everywhere; phones use them for all.
+  // Blocks and the logo use the dual-field mask atlas everywhere; phones use
+  // it for all items; desktop Safari also uses it for text to avoid CPU SVG filters.
   function usesMaskFrames(item) {
-    return Boolean(maskFrames) && (useCssInk() || item.kind === "block" || item.kind === "mark");
+    return (
+      Boolean(maskAtlasUrl) &&
+      (useCssInk() || item.kind === "block" || item.kind === "mark" || (isWebKit && item.kind === "text"))
+    );
   }
 
   // Writes the data-ink-* attribute the CSS keys off (and, for plates, the
@@ -317,25 +332,29 @@
     el.style.filter = `blur(${ink.blur.toFixed(2)}px)`;
   }
 
+  const MASK_SIZE_PROP = "maskSize" in docEl.style ? "maskSize" : "webkitMaskSize";
+  const MASK_POS_PROP = "maskPosition" in docEl.style ? "maskPosition" : "webkitMaskPosition";
+
+  function itemSize(item) {
+    if (item.w > 0 && item.h > 0) return item;
+    const r = item.box.getBoundingClientRect();
+    item.w = r.width;
+    item.h = r.height;
+    return item;
+  }
+
   function acquireInk(item) {
     const phone = useCssInk();
     if (usesMaskFrames(item)) {
       const el = cssInkEl(item);
       if (!el) return false;
-      // Masks live on the element itself, so paper, borders, and radii stay
-      // crisp. Each item starts at its own spot in the tile.
-      const sizes = MASK_TILE[item.kind];
-      const seed = Math.abs(item.seed);
-      const off = (size, mul) => `${-Math.round((seed * mul) % size)}px`;
-      const pos = sizes.map((sz, i) => `${off(sz, 97 + 40 * i)} ${off(sz, 61 + 29 * i)}`);
-      // The class puts on the whole frame stack (see installMaskSheet); every
-      // layer starts 0x0, so the element starts blank.
+      // Non-repeating dual-field sheet sized to cover the element with slack,
+      // so neither blots nor holes ever tile and sibling elements get unique crops.
+      const box = itemSize(item);
+      const layout = M.atlasLayout(box.w, box.h, item.kind, item.seed);
       el.classList.add("ink-masked");
-      el.style.webkitMaskPosition = el.style.maskPosition = [
-        ...new Array(MASK_K - 1).fill(pos[0]),
-        ...new Array(MASK_K - 1).fill(pos[1]),
-      ].join(", ");
-      item.res = { phone, maskEl: el, frame: -1, tiles: sizes };
+      el.style[MASK_SIZE_PROP] = layout.size;
+      item.res = { phone, maskEl: el, frame: -1, layout };
       return true;
     }
     if (phone) {
@@ -355,13 +374,13 @@
 
     const ctx = getSharedGL();
     if (!ctx) return false;
-    const rect = item.box.getBoundingClientRect();
+    const box = itemSize(item);
     const img = plateImg(item);
     const tex = img && img.complete && img.naturalWidth > 0 && getPlateTexture(ctx, img);
     if (!tex) return false;
     const dpr = Math.min(window.devicePixelRatio || 1, 1.35);
-    const w = clampInt((rect.width || 320) * dpr, 64, GL_SIZE);
-    const h = clampInt((rect.height || 320) * dpr, 64, GL_SIZE);
+    const w = clampInt((box.w || 320) * dpr, 64, GL_SIZE);
+    const h = clampInt((box.h || 320) * dpr, 64, GL_SIZE);
     const extra = { tex, isDark: item.el.dataset.stock === "dark" ? 1 : 0 };
 
     const canvas = document.createElement("canvas");
@@ -401,17 +420,12 @@
     const out = phaseOf(item) === "out";
 
     if (res.maskEl) {
-      // The two layers take turns stepping; their intersection shows v.
-      const [a, b] = M.layerFrames(v, MASK_K);
-      const key = a * 1000 + b;
+      // Only 2 non-repeating atlas layers: stepping changes only mask-position.
+      const [a, b] = M.layerFrames(v, M.ATLAS.K);
+      const key = (a << 8) | b;
       if (key !== res.frame) {
         res.frame = key;
-        const lists = M.maskLayerLists(a, b, MASK_K, res.tiles);
-        const st = res.maskEl.style;
-        st.webkitMaskSize = st.maskSize = lists.size;
-        // Prefixed keywords for older WebKit, then the standard ones.
-        st.webkitMaskComposite = lists.webkit;
-        st.maskComposite = lists.composite;
+        res.maskEl.style[MASK_POS_PROP] = M.atlasPosition(res.layout, a, b);
       }
       // setState hides a plate's photo behind the WebGL blit; masked, it shows.
       if (isPlate(item) && res.maskEl.style.opacity !== "1") res.maskEl.style.opacity = "1";
@@ -470,7 +484,8 @@
     }
     const phase = phaseOf(item);
     setState(item, phase === "out" ? "evaporating" : "bleeding");
-    if (item.drawn.vis !== v || item.drawn.phase !== phase) {
+    const minStep = item.res.canvas ? 0.004 : 0;
+    if (item.drawn.phase !== phase || Math.abs(item.drawn.vis - v) > minStep) {
       drawInk(item);
       item.drawn.vis = v;
       item.drawn.phase = phase;
@@ -488,11 +503,11 @@
   const freeFilterPool = [];
 
 
-  const GRAIN_TILE_PX = 256;
+  const GRAIN_TILE_PX = 440;
 
   function buildPrebakedGrainUri() {
     if (grainDataUri) return grainDataUri;
-    const N = 128;
+    const N = 160;
     const c = document.createElement("canvas");
     c.width = N;
     c.height = N;
@@ -509,8 +524,8 @@
     }
 
     function periodicNoise(u, v, period, salt) {
-      const x = u * period;
-      const y = v * period;
+      const x = (u - Math.floor(u)) * period;
+      const y = (v - Math.floor(v)) * period;
       const ix = Math.floor(x);
       const iy = Math.floor(y);
       const fx = x - ix;
@@ -528,8 +543,16 @@
       const v = y / N;
       for (let x = 0; x < N; x++) {
         const u = x / N;
-        const rx = periodicNoise(u, v, 8, 11) * 0.6 + periodicNoise(u, v, 16, 29) * 0.4;
-        const gy = periodicNoise(u, v, 10, 47) * 0.6 + periodicNoise(u, v, 20, 71) * 0.4;
+        const wx = (periodicNoise(u, v, 3, 5) - 0.5) * 0.14;
+        const wy = (periodicNoise(u, v, 3, 19) - 0.5) * 0.14;
+        const rx =
+          periodicNoise(u + wx, v + wy, 7, 11) * 0.5 +
+          periodicNoise(u + wx, v + wy, 15, 29) * 0.32 +
+          periodicNoise(u, v, 31, 61) * 0.18;
+        const gy =
+          periodicNoise(u + wy, v - wx, 9, 47) * 0.5 +
+          periodicNoise(u + wy, v - wx, 19, 71) * 0.32 +
+          periodicNoise(u, v, 37, 89) * 0.18;
         const idx = (y * N + x) * 4;
         d[idx] = Math.round(rx * 255);
         d[idx + 1] = Math.round(gy * 255);
@@ -562,20 +585,23 @@
       return freeFilterPool.pop();
     }
     const defs = ensureFilterDefs();
-    const id = `press-ink-f-${++filterCounter}`;
+    const idx = ++filterCounter;
+    const id = `press-ink-f-${idx}`;
     const uri = buildPrebakedGrainUri();
 
     const filter = document.createElementNS(SVG_NS, "filter");
     filter.setAttribute("id", id);
-    filter.setAttribute("x", "-3%");
-    filter.setAttribute("y", "-10%");
-    filter.setAttribute("width", "106%");
-    filter.setAttribute("height", "120%");
+    filter.setAttribute("x", "-2%");
+    filter.setAttribute("y", "-7%");
+    filter.setAttribute("width", "104%");
+    filter.setAttribute("height", "114%");
     filter.setAttribute("color-interpolation-filters", "sRGB");
 
     const feImg = document.createElementNS(SVG_NS, "feImage");
     feImg.setAttribute("href", uri);
-    // Drawn at twice its baked size: bigger grain, same bake cost.
+    // Large domain-warped grain, offset per filter so adjacent text blocks differ.
+    feImg.setAttribute("x", String(-((idx * 173) % GRAIN_TILE_PX)));
+    feImg.setAttribute("y", String(-((idx * 271) % GRAIN_TILE_PX)));
     feImg.setAttribute("width", String(GRAIN_TILE_PX));
     feImg.setAttribute("height", String(GRAIN_TILE_PX));
     feImg.setAttribute("result", "tileSrc");
@@ -619,11 +645,16 @@
     filter.appendChild(transfer);
     defs.appendChild(filter);
 
-    const last = { d: "", b: "", s: "", i: "", r: "" };
+    const last = { key: -1, d: "", b: "", s: "", i: "", r: "" };
 
     return {
       id,
-      update(progress, mode, isDark) {
+      update(rawProgress, mode, isDark) {
+        const step = Math.round(rawProgress * 32);
+        const stateKey = (step << 2) | (mode === "in" ? 2 : 0) | (isDark ? 1 : 0);
+        if (stateKey === last.key) return;
+        last.key = stateKey;
+        const progress = step / 32;
         let dispScale, blurStd, alphaSlope, alphaIntercept, rgbSlope;
         if (mode === "in") {
           const q = progress;
@@ -648,7 +679,8 @@
         const bStr = blurStd < 0.12 ? "0" : blurStd.toFixed(1);
         const sStr = alphaSlope.toFixed(2);
         const iStr = alphaIntercept.toFixed(2);
-        const rStr = Math.abs(rgbSlope - 1) < 0.015 ? "1" : rgbSlope.toFixed(2);
+        const rQuant = Math.round(rgbSlope * 32) / 32;
+        const rStr = Math.abs(rQuant - 1) < 0.02 ? "1" : rQuant.toFixed(2);
 
         if (dStr !== last.d) { disp.setAttribute("scale", dStr); last.d = dStr; }
         if (bStr !== last.b) { blur.setAttribute("stdDeviation", bStr); last.b = bStr; }
@@ -668,96 +700,203 @@
   }
 
   // =========================================================================
-  // 3b. PRE-RENDERED MASK FRAMES — blocks, the logo, and all ink on phones
+  // 3b. NON-REPEATING DUAL-FIELD INK ATLAS — blocks, logo, Safari text, phones
   // =========================================================================
-  // One tileable rank field (ink-math maskField) thresholded into MASK_K
-  // frames, built once behind the readiness gate. A masked element wears all
-  // of them at once from one stylesheet rule, and a step of ink only changes
-  // which layer has a size (ink-math maskLayerLists). That costs the same
-  // everywhere, unlike an SVG filter chain, which WebKit re-runs on the CPU
-  // for every attribute change (the phone stall-then-snap). Swapping the
-  // mask image per step instead blinks: WebKit drops a masked block for a
-  // frame or two whenever its mask images change, and Chrome reloads a blob
-  // frame no element is still using (both read as a blink per step).
+  // Two independent domain-warped fibrous rank fields (Field A and Field B) are
+  // thresholded across K-1 steps and packed into ONE 8-bit indexed-alpha PNG
+  // sprite atlas (stored zlib blocks: zero deflate overhead, 1 byte/texel,
+  // 1 decode). Every masked element wears only 2 `no-repeat` layers pointing to
+  // that single image, each scaled to cover the whole element with per-seed
+  // crop slack. Neither blots nor dry holes ever tile across wide headers or
+  // tall sheets, sibling cards get distinct intersections, and an ink step
+  // mutates only a 2-entry `mask-position` string (never `mask-image`).
 
-  const MASK_N = 256;
-  const MASK_K = 32;
-  const MASK_SOFT = 0.04;
-  // CSS px for the two intersected mask layers per kind. Their sizes share
-  // no small common multiple, so blots never visibly repeat; the logo is
-  // small, so it gets a few blots of its own.
-  const MASK_TILE = {
-    block: [720, 530],
-    text: [560, 410],
-    plate: [560, 410],
-    mark: [150, 110],
-  };
+  let maskAtlasUrl = null;
+  let maskAtlasImg = null; // keeps the decoded atlas texture alive
 
-  let maskFrames = null; // blob URLs; index = frame (1..MASK_K-1), 0 unused
-  const maskImages = []; // keeps the decoded frames alive
-
-  function buildMaskFrames() {
-    const canvas = document.createElement("canvas");
-    canvas.width = MASK_N;
-    canvas.height = MASK_N;
-    const ctx = canvas.getContext("2d");
-    if (!ctx || !canvas.toBlob || !window.URL || !URL.createObjectURL) {
-      return Promise.resolve(null);
-    }
-    const field = M.maskField(MASK_N, 5);
-    const image = ctx.createImageData(MASK_N, MASK_N);
-    const px = image.data;
-    const urls = [null];
-    const encode = (k) => {
-      const q = k / MASK_K;
-      for (let i = 0; i < field.length; i++) {
-        px[i * 4 + 3] = Math.round(255 * M.maskAlpha(field[i], q, MASK_SOFT));
+  let crcTable = null;
+  function crc32(buf, start, len) {
+    if (!crcTable) {
+      crcTable = new Uint32Array(256);
+      for (let i = 0; i < 256; i++) {
+        let c = i;
+        for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+        crcTable[i] = c;
       }
-      ctx.putImageData(image, 0, 0);
-      return new Promise((resolve) => canvas.toBlob(resolve, "image/png"));
-    };
-    const next = (k) =>
-      k >= MASK_K
-        ? Promise.resolve()
-        : encode(k).then((blob) => {
-            if (!blob) throw new Error("mask frame encode failed");
-            urls.push(URL.createObjectURL(blob));
-            return next(k + 1);
-          });
-    return next(1)
-      .then(() =>
-        Promise.all(
-          urls.slice(1).map((url) => {
-            const img = new Image();
-            img.src = url;
-            maskImages.push(img);
-            return img.decode ? img.decode() : Promise.resolve();
-          })
-        )
-      )
-      .then(() => urls, () => null);
+    }
+    let c = 0xffffffff;
+    for (let i = start, end = start + len; i < end; i++) {
+      c = crcTable[(c ^ buf[i]) & 0xff] ^ (c >>> 8);
+    }
+    return (c ^ 0xffffffff) >>> 0;
   }
 
-  // The frame stack, twice (one stack per tile size; ink-math
-  // maskLayerLists sets the matching sizes and composites). One rule keeps
-  // every frame referenced for the life of the page, so none is ever
-  // reloaded, and inline styles carry short lists instead of 62 images.
-  function installMaskSheet(urls) {
-    const stack = urls.slice(1).map((u) => `url("${u}")`);
-    const images = stack.concat(stack).join(", ");
+  // Wraps an W×H 8-bit alpha buffer in a standard indexed-alpha PNG (PLTE+tRNS)
+  // using uncompressed zlib stored blocks so startup pays zero deflate CPU.
+  function encodeAlphaPng(alpha, W, H) {
+    const rowLen = W + 1;
+    const rawLen = rowLen * H;
+    const maxBlk = 65535;
+    const numBlks = Math.ceil(rawLen / maxBlk);
+    const idatLen = 2 + rawLen + numBlks * 5 + 4;
+    const out = new Uint8Array(8 + 25 + 780 + 268 + 12 + idatLen + 12);
+    const dv = new DataView(out.buffer);
+    let p = 0;
+    out.set([137, 80, 78, 71, 13, 10, 26, 10], 0);
+    p = 8;
+
+    function writeChunk(type, len, fill) {
+      dv.setUint32(p, len);
+      for (let i = 0; i < 4; i++) out[p + 4 + i] = type.charCodeAt(i);
+      fill(p + 8);
+      dv.setUint32(p + 8 + len, crc32(out, p + 4, 4 + len));
+      p += 12 + len;
+    }
+
+    writeChunk("IHDR", 13, (q) => {
+      dv.setUint32(q, W);
+      dv.setUint32(q + 4, H);
+      out[q + 8] = 8;
+      out[q + 9] = 3;
+    });
+    writeChunk("PLTE", 768, () => {});
+    writeChunk("tRNS", 256, (q) => {
+      for (let i = 0; i < 256; i++) out[q + i] = i;
+    });
+    writeChunk("IDAT", idatLen, (q) => {
+      out[q] = 0x78;
+      out[q + 1] = 0x01;
+      let wp = q + 2;
+      let s1 = 1;
+      let s2 = 0;
+      let rem = rawLen;
+      let row = 0;
+      let col = -1;
+      while (rem > 0) {
+        const blk = rem > maxBlk ? maxBlk : rem;
+        rem -= blk;
+        const nlen = ~blk & 0xffff;
+        out[wp] = rem === 0 ? 1 : 0;
+        out[wp + 1] = blk & 0xff;
+        out[wp + 2] = blk >>> 8;
+        out[wp + 3] = nlen & 0xff;
+        out[wp + 4] = nlen >>> 8;
+        wp += 5;
+        let left = blk;
+        while (left > 0) {
+          if (col === -1) {
+            out[wp++] = 0;
+            s2 = (s2 + s1) % 65521;
+            col = 0;
+            left--;
+          } else {
+            const run = Math.min(left, W - col);
+            const srcOff = row * W + col;
+            out.set(alpha.subarray(srcOff, srcOff + run), wp);
+            for (let i = 0; i < run; ) {
+              const sub = Math.min(run - i, 3800);
+              for (let j = 0; j < sub; j++) {
+                s1 += out[wp + i + j];
+                s2 += s1;
+              }
+              s1 %= 65521;
+              s2 %= 65521;
+              i += sub;
+            }
+            wp += run;
+            col += run;
+            left -= run;
+            if (col === W) {
+              col = -1;
+              row++;
+            }
+          }
+        }
+      }
+      dv.setUint32(wp, ((s2 << 16) | s1) >>> 0);
+    });
+    writeChunk("IEND", 0, () => {});
+    return new Blob([out], { type: "image/png" });
+  }
+
+  function quantizeRanks(ranks) {
+    const out = new Uint8Array(ranks.length);
+    for (let i = 0; i < ranks.length; i++) out[i] = Math.round(ranks[i] * 255);
+    return out;
+  }
+
+  function buildMaskAtlas() {
+    if (typeof Blob !== "function" || !window.URL || !URL.createObjectURL) {
+      return Promise.resolve(null);
+    }
+    try {
+      const A = M.ATLAS;
+      const N = A.inner;
+      const CELL = A.cell;
+      const PAD = A.pad;
+      const W = A.cols * CELL;
+      const H = A.rows * CELL;
+      const fields = [quantizeRanks(M.maskField(N, 5)), quantizeRanks(M.maskField(N, 23))];
+      const lut = new Uint8Array(A.K * 256);
+      for (let k = 1; k < A.K; k++) {
+        const q = k / A.K;
+        const off = k << 8;
+        for (let r = 0; r < 256; r++) {
+          lut[off | r] = Math.round(255 * M.maskAlpha(r / 255, q, A.soft));
+        }
+      }
+      const alpha = new Uint8Array(W * H);
+      for (let f = 0; f < 2; f++) {
+        const src = fields[f];
+        const baseIdx = f * A.fieldBOffset;
+        for (let k = 1; k < A.K; k++) {
+          const idx = baseIdx + (k - 1);
+          const ox = (idx % A.cols) * CELL;
+          const oy = ((idx / A.cols) | 0) * CELL;
+          const lutOff = k << 8;
+          for (let y = 0; y < CELL; y++) {
+            const sy = Math.max(0, Math.min(N - 1, y - PAD)) * N;
+            const dst = (oy + y) * W + ox;
+            const leftVal = lut[lutOff | src[sy]];
+            for (let x = 0; x < PAD; x++) alpha[dst + x] = leftVal;
+            for (let x = 0; x < N; x++) alpha[dst + PAD + x] = lut[lutOff | src[sy + x]];
+            const rightVal = lut[lutOff | src[sy + N - 1]];
+            for (let x = PAD + N; x < CELL; x++) alpha[dst + x] = rightVal;
+          }
+        }
+      }
+      const url = URL.createObjectURL(encodeAlphaPng(alpha, W, H));
+      const img = new Image();
+      img.src = url;
+      maskAtlasImg = img;
+      return (img.decode ? img.decode() : Promise.resolve()).then(
+        () => url,
+        () => {
+          URL.revokeObjectURL(url);
+          maskAtlasImg = null;
+          return null;
+        }
+      );
+    } catch (_err) {
+      return Promise.resolve(null);
+    }
+  }
+
+  function installMaskSheet(url) {
+    const pair = `url("${url}"), url("${url}")`;
     const sheet = document.createElement("style");
     sheet.textContent =
-      `.ink-masked{-webkit-mask-image:${images};mask-image:${images};` +
-      "-webkit-mask-repeat:repeat;mask-repeat:repeat;-webkit-mask-size:0 0;mask-size:0 0}";
+      `.ink-masked{-webkit-mask-image:${pair};mask-image:${pair};` +
+      "-webkit-mask-repeat:no-repeat,no-repeat;mask-repeat:no-repeat,no-repeat;" +
+      "-webkit-mask-composite:source-in,source-over;mask-composite:intersect,add;" +
+      "-webkit-mask-size:0 0;mask-size:0 0}";
     document.head.appendChild(sheet);
   }
 
   function clearMask(el) {
     el.classList.remove("ink-masked");
-    const s = el.style;
-    s.webkitMaskSize = s.maskSize = "";
-    s.webkitMaskPosition = s.maskPosition = "";
-    s.webkitMaskComposite = s.maskComposite = "";
+    el.style[MASK_SIZE_PROP] = "";
+    el.style[MASK_POS_PROP] = "";
   }
 
   function isOnDarkStock(el) {
@@ -820,11 +959,11 @@
         () => {}
       )
     );
-    // Mask frames decode here, not in the first ink frame. If they miss the
-    // cap they still land later; until then phones fade and desktop blocks snap.
-    const masks = buildMaskFrames().then((urls) => {
-      maskFrames = urls;
-      if (urls) installMaskSheet(urls);
+    // Dual-field mask atlas decodes here, not in the first ink frame. If it
+    // misses the cap it still lands later; until then phones fade and desktop blocks snap.
+    const masks = buildMaskAtlas().then((url) => {
+      maskAtlasUrl = url;
+      if (url) installMaskSheet(url);
     });
     const cap = new Promise((resolve) =>
       setTimeout(() => { timedOut = true; resolve(); }, capMs)
@@ -833,7 +972,7 @@
       fontsLoaded: !document.fonts || document.fonts.status === "loaded",
       platesDecoded,
       platesTotal: imgs.length,
-      maskFrames: maskFrames ? maskFrames.length - 1 : 0,
+      maskFrames: maskAtlasUrl ? M.ATLAS.K - 1 : 0,
       timedOut,
     }));
   }
@@ -858,21 +997,56 @@
     wake();
   }
 
+  let layoutDirty = true;
+  let cachedVh = 0;
+  let cachedPageH = 0;
+  let resizeObs = null;
+
+  // Batch-reads all element boxes in document space only when layout changes,
+  // so scroll frames run in pure arithmetic without forced synchronous layouts.
+  function cacheLayout() {
+    cachedVh = window.innerHeight;
+    const sy = window.scrollY;
+    cachedPageH = docEl.scrollHeight;
+    for (const item of items) {
+      const r = item.box.getBoundingClientRect();
+      item.docTop = r.top + sy;
+      item.docBottom = r.bottom + sy;
+      item.w = r.width;
+      item.h = r.height;
+      if (
+        item.res &&
+        item.res.layout &&
+        (r.width > item.res.layout.coverW + 2 || r.height > item.res.layout.coverH + 2)
+      ) {
+        const layout = M.atlasLayout(r.width, r.height, item.kind, item.seed);
+        item.res.layout = layout;
+        item.res.maskEl.style[MASK_SIZE_PROP] = layout.size;
+        item.res.frame = -1;
+        item.drawn.vis = -1;
+      }
+    }
+    layoutDirty = false;
+  }
+
   function onScreenByTop() {
-    const vh = window.innerHeight;
+    if (layoutDirty) cacheLayout();
+    const vh = cachedVh;
+    const sy = window.scrollY;
     return items
-      .map((item) => ({ item, r: item.box.getBoundingClientRect() }))
-      .filter(({ item, r }) => item.target > 0 && r.bottom > 0 && r.top < vh)
-      .sort((a, b) => a.r.top - b.r.top)
+      .map((item) => ({ item, top: item.docTop - sy, bottom: item.docBottom - sy }))
+      .filter(({ item, top, bottom }) => item.target > 0 && bottom > 0 && top < vh)
+      .sort((a, b) => a.top - b.top)
       .map(({ item }) => item);
   }
 
-  // Reads every item's rect and sets its target ink level + phase. Items more
-  // than half a viewport off screen snap to 0 and drop their canvas/filter.
+  // Updates every item's target ink level + phase from cached document offsets.
+  // Items more than half a viewport off screen snap to 0 and release resources.
   function measure() {
-    const vh = window.innerHeight;
+    if (layoutDirty) cacheLayout();
+    const vh = cachedVh;
     const scrollY = window.scrollY;
-    const maxScroll = Math.max(0, docEl.scrollHeight - vh);
+    const maxScroll = Math.max(0, cachedPageH - vh);
     for (const item of items) {
       if (item.pinned) {
         item.target = 1;
@@ -882,13 +1056,14 @@
         item.target = 0;
         continue;
       }
-      const r = item.box.getBoundingClientRect();
-      if (r.width === 0 && r.height === 0) {
+      if (item.w === 0 && item.h === 0) {
         item.target = item.vis = 1; // not rendered (display: none)
         applyInk(item);
         continue;
       }
-      if (r.bottom < -0.5 * vh || r.top > 1.5 * vh) {
+      const top = item.docTop - scrollY;
+      const bottom = item.docBottom - scrollY;
+      if (bottom < -0.5 * vh || top > 1.5 * vh) {
         item.target = 0;
         if (item.vis !== 0 || item.res) {
           item.vis = 0;
@@ -896,7 +1071,7 @@
         }
         continue;
       }
-      const t = M.inkTarget(r.top, r.bottom, vh, scrollY, maxScroll);
+      const t = M.inkTarget(top, bottom, vh, scrollY, maxScroll);
       item.target = t.vis;
       item.phase = t.phase;
     }
@@ -931,7 +1106,7 @@
   }
 
   function textNeedsSlot(item, dt) {
-    if (useCssInk()) return false;
+    if (useCssInk() || isWebKit) return false;
     if (item.kind !== "text" || item.res || !item.intro) return false;
     const elapsed = M.advanceElapsed(item.intro.elapsed, dt);
     const vis = M.introVis(
@@ -1018,9 +1193,26 @@
     }
   }
 
-  function onViewportChange() {
+  function onScroll() {
     measureQueued = true;
     wake();
+  }
+
+  function invalidateLayout() {
+    layoutDirty = true;
+    measureQueued = true;
+    wake();
+  }
+
+  function observeLayout(mainEl) {
+    if (typeof ResizeObserver !== "function") return;
+    if (!resizeObs) {
+      resizeObs = new ResizeObserver(() => invalidateLayout());
+    } else {
+      resizeObs.disconnect();
+    }
+    resizeObs.observe(docEl);
+    if (mainEl) resizeObs.observe(mainEl);
   }
 
   function makeItem(el, kind, box, seed) {
@@ -1030,6 +1222,10 @@
       box,
       pinned: Boolean(el.closest("header.site-header")),
       seed,
+      docTop: 0,
+      docBottom: 0,
+      w: 0,
+      h: 0,
       vis: 0,
       target: 0,
       phase: "in",
@@ -1077,11 +1273,13 @@
 
     docEl.classList.remove("press-boot");
 
-    window.addEventListener("scroll", onViewportChange, { passive: true });
-    window.addEventListener("resize", onViewportChange, { passive: true });
+    window.addEventListener("scroll", onScroll, { passive: true });
+    window.addEventListener("resize", invalidateLayout, { passive: true });
+    observeLayout(document.querySelector("main"));
 
     wireContent(document);
 
+    layoutDirty = true;
     measure();
     startIntro(onScreenByTop(), 90);
     navHooks.leave = liftPage;
@@ -1094,6 +1292,7 @@
     const reinkBtn = root.querySelector("[data-reink-all]");
     if (reinkBtn) {
       reinkBtn.addEventListener("click", () => {
+        layoutDirty = true;
         measure();
         startIntro(onScreenByTop(), 65);
       });
@@ -1123,12 +1322,13 @@
   // blank, or after LIFT_MAX_MS so navigation never waits on a slow frame.
   function liftPage() {
     measure();
-    const vh = window.innerHeight;
+    const vh = cachedVh;
+    const sy = window.scrollY;
     const shown = items
       .filter((item) => !item.pinned && item.vis > 0)
-      .map((item) => ({ item, r: item.box.getBoundingClientRect() }))
-      .filter(({ r }) => r.bottom > 0 && r.top < vh)
-      .sort((a, b) => a.r.top - b.r.top)
+      .map((item) => ({ item, top: item.docTop - sy, bottom: item.docBottom - sy }))
+      .filter(({ bottom, top }) => bottom > 0 && top < vh)
+      .sort((a, b) => a.top - b.top)
       .map(({ item }) => item);
     const order = liftOrder(shown);
     for (const item of items) {
@@ -1180,6 +1380,8 @@
       setState(item, "pending");
     });
     items = items.filter((item) => item.pinned).concat(fresh);
+    layoutDirty = true;
+    observeLayout(main);
     wireContent(main);
     const gen = ++enterGen;
     whenDecoded(main, 2500).then(() => {
@@ -1190,6 +1392,7 @@
         const img = isPlate(item) && plateImg(item);
         if (ctx && img && img.complete && img.naturalWidth > 0) getPlateTexture(ctx, img);
       });
+      layoutDirty = true;
       measure();
       startIntro(onScreenByTop().filter((item) => !item.pinned), 90);
     });
@@ -1345,7 +1548,7 @@
   }
 
   function boot() {
-    if (!useCssInk()) buildPrebakedGrainUri();
+    if (!useCssInk() && !isWebKit) buildPrebakedGrainUri();
     whenReady().then((gate) => {
       dbg.gate = gate;
       requestAnimationFrame(startPress);

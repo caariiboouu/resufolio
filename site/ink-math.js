@@ -116,29 +116,23 @@
     return [Math.ceil(s / 2), Math.floor(s / 2)];
   }
 
-  // Inline mask lists for an element wearing the whole frame stack: frames
-  // 1..K-1 at tiles[0] (CSS lists the top layer first), then 1..K-1 at
-  // tiles[1]. The image list never changes once set, because WebKit blanks a
-  // masked block for a frame or two whenever its mask images change; a step
-  // changes only which layers have a size. Layers composite bottom-up: the
-  // bottom stack adds up to frame b and frame a intersects it. A 0x0 layer is
-  // empty, so it must add; set to intersect it would erase everything below.
-  function maskLayerLists(a, b, K, tiles) {
-    const size = [];
-    const composite = [];
-    const webkit = [];
-    for (let g = 0; g < 2; g++) {
-      const on = g === 0 ? a : b;
-      const tile = `${tiles[g]}px ${tiles[g]}px`;
-      for (let k = 1; k < K; k++) {
-        const cut = g === 0 && k === on;
-        size.push(k === on ? tile : "0px 0px");
-        composite.push(cut ? "intersect" : "add");
-        webkit.push(cut ? "source-in" : "source-over");
-      }
-    }
-    return { size: size.join(", "), composite: composite.join(", "), webkit: webkit.join(", ") };
-  }
+  // Inline mask layout for an element wearing two non-repeating layers from
+  // one shared dual-field sprite atlas: cells 0..K-2 hold threshold frames
+  // 1..K-1 of Field A, and cells 32..32+K-2 hold frames 1..K-1 of Field B.
+  // Each cell's padded interior is scaled to cover the whole element plus
+  // crop slack, so blots never tile across wide bars or tall sheets and
+  // neighbouring cards crop distinct regions of both fields. Integer cell
+  // dimensions keep every frame pixel-locked as `mask-position` steps.
+  const ATLAS = {
+    cols: 8,
+    rows: 8,
+    cell: 264,
+    pad: 4,
+    inner: 256,
+    fieldBOffset: 32,
+    K: 32,
+    soft: 0.038,
+  };
 
   function hash2(x, y, salt) {
     let n = Math.imul(x + salt * 131, 374761393) + Math.imul(y + salt * 71, 668265263);
@@ -146,21 +140,94 @@
     return ((n ^ (n >>> 16)) >>> 0) / 4294967296;
   }
 
-  // Octaves as [cells per tile, weight]. Few, large cells: blots, not grain.
-  // The fine octaves rough up the edges so ink starts as specks and merges.
+  function atlasLayout(width, height, kind, seed, cfg = ATLAS) {
+    const w = Math.max(16, width || 320);
+    const h = Math.max(16, height || 160);
+    const span = Math.max(w, h);
+    let sideA, sideB;
+    if (kind === "mark") {
+      sideA = Math.max(190, span * 1.65 + 56);
+      sideB = Math.max(160, span * 1.45 + 44);
+    } else if (kind === "block") {
+      sideA = Math.max(740, span * 1.24 + 140);
+      sideB = Math.max(660, span * 1.16 + 110);
+    } else {
+      sideA = Math.max(540, span * 1.32 + 100);
+      sideB = Math.max(470, span * 1.22 + 84);
+    }
+
+    // Isotropic 1:1 integer square cells: blots never stretch horizontally on
+    // wide bars or vertically on tall sheets, and stepping frames never jitters.
+    const cellA = Math.ceil((sideA * cfg.cell) / cfg.inner);
+    const cellB = Math.ceil((sideB * cfg.cell) / cfg.inner);
+    const cellWA = cellA;
+    const cellHA = cellA;
+    const cellWB = cellB;
+    const cellHB = cellB;
+
+    const innerWA = (cellWA * cfg.inner) / cfg.cell;
+    const innerHA = innerWA;
+    const innerWB = (cellWB * cfg.inner) / cfg.cell;
+    const innerHB = innerWB;
+
+    const s = Math.round(Math.abs(seed || 0) * 1000) + 1;
+    const rand = (salt) => hash2(s, salt * 37 + 11, salt * 19 + 7);
+
+    const baseAx = Math.round((cellWA * cfg.pad) / cfg.cell + rand(1) * Math.max(0, innerWA - w));
+    const baseAy = Math.round((cellHA * cfg.pad) / cfg.cell + rand(2) * Math.max(0, innerHA - h));
+    const baseBx = Math.round((cellWB * cfg.pad) / cfg.cell + rand(3) * Math.max(0, innerWB - w));
+    const baseBy = Math.round((cellHB * cfg.pad) / cfg.cell + rand(4) * Math.max(0, innerHB - h));
+
+    return {
+      coverW: w,
+      coverH: h,
+      innerWA,
+      innerHA,
+      innerWB,
+      innerHB,
+      cellWA,
+      cellHA,
+      cellWB,
+      cellHB,
+      baseAx,
+      baseAy,
+      baseBx,
+      baseBy,
+      size: `${cellWA * cfg.cols}px ${cellHA * cfg.rows}px, ${cellWB * cfg.cols}px ${cellHB * cfg.rows}px`,
+    };
+  }
+
+  function atlasPosition(layout, a, b, cfg = ATLAS) {
+    const idxA = a - 1;
+    const colA = idxA % cfg.cols;
+    const rowA = (idxA / cfg.cols) | 0;
+    const idxB = cfg.fieldBOffset + (b - 1);
+    const colB = idxB % cfg.cols;
+    const rowB = (idxB / cfg.cols) | 0;
+    const xA = -(colA * layout.cellWA + layout.baseAx);
+    const yA = -(rowA * layout.cellHA + layout.baseAy);
+    const xB = -(colB * layout.cellWB + layout.baseBx);
+    const yB = -(rowB * layout.cellHB + layout.baseBy);
+    return `${xA}px ${yA}px, ${xB}px ${yB}px`;
+  }
+
+  // Domain-warped octaves kept well inside Nyquist so upscaled contours stay
+  // smoothly curved rather than stair-stepping on single texels.
+  const WARP_OCTAVES = [
+    [3, 0.055],
+    [6, 0.024],
+  ];
   const MASK_OCTAVES = [
-    [3, 0.42],
-    [6, 0.26],
-    [12, 0.16],
-    [24, 0.1],
-    [48, 0.06],
+    [3, 0.33, true],
+    [6, 0.28, true],
+    [12, 0.19, true],
+    [22, 0.12, false],
+    [42, 0.08, false],
   ];
 
   const fade5 = (t) => t * t * t * (t * (t * 6 - 15) + 10);
 
-  // Adds one octave of gradient noise whose lattice repeats every `period`
-  // cells across the N×N tile, so the finished field wraps without a seam.
-  function addGradientOctave(raw, N, period, weight, salt) {
+  function buildGradients(period, salt) {
     const gx = new Float32Array(period * period);
     const gy = new Float32Array(period * period);
     for (let j = 0; j < period; j++) {
@@ -170,27 +237,83 @@
         gy[j * period + i] = Math.sin(a);
       }
     }
+    return { gx, gy };
+  }
+
+  // Fast 1D-precomputed periodic gradient octave (unwarped).
+  function addGradientOctave(raw, N, period, weight, salt) {
+    const { gx, gy } = buildGradients(period, salt);
+    const c0Arr = new Int32Array(N);
+    const c1Arr = new Int32Array(N);
+    const fxArr = new Float32Array(N);
+    const sxArr = new Float32Array(N);
+    for (let x = 0; x < N; x++) {
+      const cx = (x / N) * period;
+      const ix = Math.floor(cx);
+      const fx = cx - ix;
+      c0Arr[x] = ix % period;
+      c1Arr[x] = (ix + 1) % period;
+      fxArr[x] = fx;
+      sxArr[x] = fade5(fx);
+    }
     for (let y = 0; y < N; y++) {
       const cy = (y / N) * period;
       const iy = Math.floor(cy);
       const fy = cy - iy;
+      const fm1 = fy - 1;
       const sy = fade5(fy);
       const r0 = (iy % period) * period;
       const r1 = ((iy + 1) % period) * period;
+      const rowOff = y * N;
       for (let x = 0; x < N; x++) {
-        const cx = (x / N) * period;
-        const ix = Math.floor(cx);
+        const c0 = c0Arr[x];
+        const c1 = c1Arr[x];
+        const fx = fxArr[x];
+        const fxm1 = fx - 1;
+        const n00 = gx[r0 + c0] * fx + gy[r0 + c0] * fy;
+        const n10 = gx[r0 + c1] * fxm1 + gy[r0 + c1] * fy;
+        const n01 = gx[r1 + c0] * fx + gy[r1 + c0] * fm1;
+        const n11 = gx[r1 + c1] * fxm1 + gy[r1 + c1] * fm1;
+        const sx = sxArr[x];
+        const top = n00 + (n10 - n00) * sx;
+        const bot = n01 + (n11 - n01) * sx;
+        raw[rowOff + x] += weight * (top + (bot - top) * sy);
+      }
+    }
+  }
+
+  // Periodic gradient octave sampled through seamless domain warp (wx, wy).
+  function addWarpedOctave(raw, wx, wy, N, period, weight, salt) {
+    const { gx, gy } = buildGradients(period, salt);
+    const invN = 1 / N;
+    for (let y = 0; y < N; y++) {
+      const baseV = y * invN;
+      const rowOff = y * N;
+      for (let x = 0; x < N; x++) {
+        const idx = rowOff + x;
+        let u = x * invN + wx[idx];
+        let v = baseV + wy[idx];
+        u -= Math.floor(u);
+        v -= Math.floor(v);
+        const cx = u * period;
+        const cy = v * period;
+        const ix = cx | 0;
+        const iy = cy | 0;
         const fx = cx - ix;
+        const fy = cy - iy;
         const c0 = ix % period;
-        const c1 = (ix + 1) % period;
+        const c1 = c0 + 1 === period ? 0 : c0 + 1;
+        const r0 = (iy % period) * period;
+        const r1 = (iy + 1 === period ? 0 : (iy + 1) % period) * period;
         const n00 = gx[r0 + c0] * fx + gy[r0 + c0] * fy;
         const n10 = gx[r0 + c1] * (fx - 1) + gy[r0 + c1] * fy;
         const n01 = gx[r1 + c0] * fx + gy[r1 + c0] * (fy - 1);
         const n11 = gx[r1 + c1] * (fx - 1) + gy[r1 + c1] * (fy - 1);
         const sx = fade5(fx);
+        const sy = fade5(fy);
         const top = n00 + (n10 - n00) * sx;
         const bot = n01 + (n11 - n01) * sx;
-        raw[y * N + x] += weight * (top + (bot - top) * sy);
+        raw[idx] += weight * (top + (bot - top) * sy);
       }
     }
   }
@@ -199,9 +322,18 @@
   // from a fine histogram rather than a sort: same result to well within the
   // mask's soft edge, at a fraction of the cost on a phone.
   function maskField(N, seed) {
+    const wx = new Float32Array(N * N);
+    const wy = new Float32Array(N * N);
+    WARP_OCTAVES.forEach(([period, weight], o) => {
+      addGradientOctave(wx, N, period, weight, seed * 31 + o * 59 + 3);
+      addGradientOctave(wy, N, period, weight, seed * 37 + o * 83 + 17);
+    });
     const raw = new Float32Array(N * N);
-    MASK_OCTAVES.forEach(([period, weight], o) => {
-      addGradientOctave(raw, N, period, weight, seed * 17 + o * 101);
+    MASK_OCTAVES.forEach(([period, weight, warped], o) => {
+      if (period * 3 > N) return;
+      const salt = seed * 17 + o * 101;
+      if (warped) addWarpedOctave(raw, wx, wy, N, period, weight, salt);
+      else addGradientOctave(raw, N, period, weight, salt);
     });
     let lo = Infinity;
     let hi = -Infinity;
@@ -241,7 +373,9 @@
     cssInk,
     maskAlpha,
     layerFrames,
-    maskLayerLists,
+    ATLAS,
+    atlasLayout,
+    atlasPosition,
     maskField,
   };
   root.PressInkMath = api;

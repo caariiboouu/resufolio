@@ -100,26 +100,69 @@ test("desktop block ink masks the live div", async () => {
   const info = await page.eval(`(() => {
     const el = document.querySelectorAll(".ink-bg")[${n}];
     const cs = getComputedStyle(el);
+    const rect = el.getBoundingClientRect();
     return {
+      w: rect.width,
+      h: rect.height,
       filter: el.style.filter || "",
       masked: el.classList.contains("ink-masked"),
       mask: cs.maskImage || cs.webkitMaskImage || "",
-      shown: (el.style.maskSize || el.style.webkitMaskSize || "")
-        .split(", ").filter((s) => s !== "0px 0px"),
-      cuts: (el.style.maskComposite || "").split(", ").filter((c) => c === "intersect").length,
+      repeat: cs.maskRepeat || cs.webkitMaskRepeat || "",
+      sizes: (el.style.maskSize || el.style.webkitMaskSize || "").split(", "),
+      pos: (el.style.maskPosition || el.style.webkitMaskPosition || "").split(", "),
+      cuts: (cs.maskComposite || "").split(", ").filter((c) => c === "intersect").length,
       opacity: cs.opacity,
       bg: cs.backgroundImage,
       canvas: document.querySelectorAll("canvas.ink-bg-canvas").length,
     };
   })()`);
-  assert.equal(info.masked, true, "block should wear the mask frame stack");
-  assert.match(info.mask, /url\("?blob:/, "the stack is made of blob: frames");
+  assert.equal(info.masked, true, "block should wear the dual-field mask atlas");
+  assert.match(info.mask, /url\("?blob:/, "the mask uses the single blob: atlas");
+  assert.equal(info.mask.split(", ").length, 2, "only two mask layers on an element");
+  assert.equal(info.repeat, "no-repeat, no-repeat", "mask must never tile as a repeated raster");
   assert.equal(info.filter, "", "no SVG filter chain on blocks");
-  assert.deepEqual(info.shown, ["720px 720px", "530px 530px"], "one frame per unrelated tile");
-  assert.equal(info.cuts, 1, "the two frames intersect");
+  assert.equal(info.sizes.length, 2);
+  for (const s of info.sizes) {
+    const [aw, ah] = s.split(" ").map((v) => parseFloat(v));
+    assert.equal(aw, ah, "square cells prevent directional blot stretching");
+    const innerW = (aw / 8) * (256 / 264);
+    const innerH = (ah / 8) * (256 / 264);
+    assert.ok(innerW > info.w && innerH > info.h, `sheet ${innerW}x${innerH} must cover ${info.w}x${info.h}`);
+  }
+  assert.equal(info.pos.length, 2);
+  assert.equal(info.cuts, 1, "the two fields intersect");
   assert.equal(info.canvas, 0, "blocks must not blit a stand-in canvas");
   assert.equal(info.opacity, "1");
   assert.ok(info.bg && info.bg !== "none", `background missing: ${info.bg}`);
+  assert.deepEqual(page.exceptions, []);
+  await page.close();
+});
+
+test("sibling blocks get distinct non-repeating mask crops", async () => {
+  const page = await browser.open("/projects/", {
+    preload: `
+      window.__cardMasks = null;
+      (function check() {
+        requestAnimationFrame(() => {
+          const cards = Array.from(document.querySelectorAll(".rd-card > .ink-bg.ink-masked"));
+          if (cards.length >= 2 && !window.__cardMasks) {
+            window.__cardMasks = cards.map((el) => ({
+              repeat: getComputedStyle(el).maskRepeat || getComputedStyle(el).webkitMaskRepeat,
+              pos: el.style.maskPosition || el.style.webkitMaskPosition,
+            }));
+          }
+          if (!window.__cardMasks) check();
+        });
+      })();
+    `,
+  });
+  await page.waitFor("window.__cardMasks", 8000);
+  const masks = await page.eval("window.__cardMasks");
+  assert.ok(masks.length >= 2);
+  for (const m of masks) assert.equal(m.repeat, "no-repeat, no-repeat");
+  const distinct = new Set(masks.map((m) => m.pos));
+  assert.equal(distinct.size, masks.length, "sibling cards should not share identical mask positions");
+  await settle(page);
   assert.deepEqual(page.exceptions, []);
   await page.close();
 });

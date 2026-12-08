@@ -139,20 +139,47 @@ test("layerFrames tracks the ink level by stepping one layer at a time", () => {
   assert.ok(seen.size >= 2 * K - 4, `only ${seen.size} distinct steps`);
 });
 
-test("maskLayerLists shows only frame a over frame b, intersecting once", () => {
-  const K = 8;
-  const L = M.maskLayerLists(3, 2, K, [720, 530]);
-  const size = L.size.split(", ");
-  const comp = L.composite.split(", ");
-  const wk = L.webkit.split(", ");
-  for (const list of [size, comp, wk]) assert.equal(list.length, 2 * (K - 1));
-  const shown = size.flatMap((s, i) => (s === "0px 0px" ? [] : [[i, s]]));
-  // Top stack is frames 1..K-1 at the first tile, then the bottom stack.
-  assert.deepEqual(shown, [[2, "720px 720px"], [K - 1 + 1, "530px 530px"]]);
-  // A 0x0 layer set to intersect would erase everything beneath it, so the
-  // one visible top-stack frame is the only one that cuts.
-  assert.deepEqual(comp.flatMap((c, i) => (c === "add" ? [] : [[i, c]])), [[2, "intersect"]]);
-  assert.deepEqual(wk.flatMap((c, i) => (c === "source-over" ? [] : [[i, c]])), [[2, "source-in"]]);
+test("atlasLayout covers elements without repeating and locks frames to integer cells", () => {
+  const cfg = M.ATLAS;
+  for (const [w, h, kind] of [
+    [72, 72, "mark"],
+    [350, 120, "text"],
+    [490, 240, "block"],
+    [1600, 96, "block"],
+    [2560, 96, "block"],
+    [1004, 2200, "block"],
+  ]) {
+    const L = M.atlasLayout(w, h, kind, 7.1);
+    assert.ok(L.innerWA > w + 40 && L.innerHA > h + 40, `Field A too small for ${w}x${h}`);
+    assert.ok(L.innerWB > w + 30 && L.innerHB > h + 30, `Field B too small for ${w}x${h}`);
+    assert.equal(L.cellWA, Math.trunc(L.cellWA), "integer cellWA prevents frame jitter");
+    assert.equal(L.cellHA, Math.trunc(L.cellHA), "integer cellHA prevents frame jitter");
+    const sizes = L.size.split(", ");
+    assert.equal(sizes.length, 2, "only 2 mask layers");
+    assert.equal(sizes[0], `${L.cellWA * cfg.cols}px ${L.cellHA * cfg.rows}px`);
+    assert.equal(sizes[1], `${L.cellWB * cfg.cols}px ${L.cellHB * cfg.rows}px`);
+
+    // Element [0, w] x [0, h] stays inside padded interior [pad - 1, cell - pad + 1] texels.
+    const padTexAx = (L.baseAx / L.cellWA) * cfg.cell;
+    const endTexAx = ((L.baseAx + w) / L.cellWA) * cfg.cell;
+    assert.ok(padTexAx >= cfg.pad - 0.6 && endTexAx <= cfg.cell - cfg.pad + 0.6);
+
+    // Stepping frames shifts strictly by whole cell multiples (zero subpixel drift).
+    const p1 = M.atlasPosition(L, 1, 1).split(", ")[0].split(" ").map((s) => parseInt(s, 10));
+    const p2 = M.atlasPosition(L, 2, 1).split(", ")[0].split(" ").map((s) => parseInt(s, 10));
+    const p9 = M.atlasPosition(L, 9, 1).split(", ")[0].split(" ").map((s) => parseInt(s, 10));
+    assert.equal(p1[0] - p2[0], L.cellWA);
+    assert.equal(p1[1] - p2[1], 0);
+    assert.equal(p1[0] - p9[0], 0);
+    assert.equal(p1[1] - p9[1], L.cellHA);
+  }
+
+  // Distinct seeds crop distinct regions on both sheets so sibling cards differ.
+  const cards = [0, 1, 2, 3].map((i) => M.atlasLayout(490, 240, "block", i * 9.1 + 7.1));
+  const keysA = new Set(cards.map((c) => `${c.baseAx},${c.baseAy}`));
+  const keysB = new Set(cards.map((c) => `${c.baseBx},${c.baseBy}`));
+  assert.equal(keysA.size, 4);
+  assert.equal(keysB.size, 4);
 });
 
 test("maskField is a uniform, deterministic rank field", () => {
