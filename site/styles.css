@@ -386,7 +386,6 @@ header.site-header nav a[aria-current="page"]::after {
   display: block;
   user-select: none;
   -webkit-user-drag: none;
-  transition: opacity 0.45s ease;
 }
 
 .ink-stage canvas.ink-canvas {

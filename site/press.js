@@ -1,16 +1,14 @@
 /* ==========================================================================
-   press.js — High-Performance XIV-Inspired Paper & Ink Engine
-   Animation-focused performance architecture:
-     1. Fixed 640x640 offscreen WebGL1 canvas (ZERO per-frame GPU framebuffer
-        reallocations — uses gl.viewport + gl.scissor sub-rect blits!).
-     2. GPU FBM cloud-mask ink soak/evaporate for `.ink-bg` at capped 360x220
-        buffer (~9x fewer fragments while wet, swaps to Retina CSS when dry).
-     3. 5-tap optimized XIV `cardInkSaturate` / `cardInkEvaporate` plate shader
-        with WeakMap GPU texture caching (>65% fewer texture fetches/frame).
-     4. Recycled pool of SVG `<filter>` nodes with a single pre-decoded 128x128
-        tileable paper-grain `<feImage>` (zero DOM filter churn, zero per-frame
-        CPU `feTurbulence`, 60Hz ProMotion-safe SVG mutation cadence).
-     5. Single unified RAF loop that sleeps at 0% CPU/GPU when idle.
+   press.js — XIV-inspired paper & ink engine, bound to scroll position.
+     • Each animated element (text, dark block, woodcut plate) has an ink
+       level `vis` in [0,1] that is a pure function of where it sits on
+       screen (math in ink-math.js): it bleeds in across the bottom band and
+       evaporates across the top band, reversing exactly when you scroll back.
+     • One RAF loop eases every `vis` toward its target and sleeps when idle.
+     • Plates/blocks render through one fixed-size offscreen WebGL1 canvas
+       (viewport + scissor sub-rect blits); text through a recycled pool of
+       pre-baked-grain SVG filters. Mid-ink elements hold a canvas/filter;
+       fully inked or blank ones hold nothing.
    ========================================================================== */
 
 (function () {
@@ -29,37 +27,7 @@
   docEl.classList.add("press-ready");
 
   // =========================================================================
-  // 1. UNIFIED RAF SCHEDULER (0% IDLE COST WHEN QUEUE EMPTY)
-  // =========================================================================
-
-  const activeJobs = new Set();
-  let loopId = 0;
-
-  function tickAll(now) {
-    loopId = 0;
-    activeJobs.forEach((job) => {
-      if (job.step(now) === false) {
-        activeJobs.delete(job);
-      }
-    });
-    if (activeJobs.size > 0) {
-      loopId = requestAnimationFrame(tickAll);
-    }
-  }
-
-  function addJob(job) {
-    activeJobs.add(job);
-    if (!loopId) {
-      loopId = requestAnimationFrame(tickAll);
-    }
-  }
-
-  function removeJob(job) {
-    if (job) activeJobs.delete(job);
-  }
-
-  // =========================================================================
-  // 2. SINGLE FIXED-SIZE OFFSCREEN WEBGL1 ENGINE (ZERO FRAMEBUFFER CHURN)
+  // 1. SINGLE FIXED-SIZE OFFSCREEN WEBGL1 ENGINE (ZERO FRAMEBUFFER CHURN)
   // =========================================================================
 
   const GL_SIZE = 512;
@@ -354,8 +322,16 @@
   }
 
   // =========================================================================
-  // 3. GPU-ACCELERATED INK BLOCK ANIMATION (.ink-bg)
+  // 2. INK ITEMS & RENDERERS — draw whatever ink level (vis) scroll dictates
   // =========================================================================
+  // InkItem = { el, kind: "plate" | "block" | "text", box (element measured),
+  //   pinned, seed, vis, target, phase: "in" | "out", intro, res, state,
+  //   drawn: { vis, phase } }
+  // 0 < vis < 1 holds a display canvas (plates, blocks) or a pooled SVG filter
+  // (text); vis 0 and 1 release it and show nothing / the crisp element.
+
+  const M = window.PressInkMath;
+  let items = [];
 
   function getBlockPalette(bgEl) {
     const parent = bgEl.parentElement;
@@ -386,276 +362,159 @@
     };
   }
 
-  function animateInkBlock(bgEl, mode, delayMs = 0, durationMs = 900) {
-    const cur = bgEl.getAttribute("data-ink-bg");
-    if (mode === "in" && (cur === "done" || cur === "bleeding")) return;
-    if (mode === "out" && (cur === "pending" || cur === "evaporating")) return;
+  const clampInt = (v, lo, hi) => Math.max(lo, Math.min(hi, Math.round(v)));
+  const plateImg = (item) => item.el.querySelector(".ink-stage img");
 
-    const parent = bgEl.parentElement;
-    if (!parent) return;
-
-    let startFrac = 0;
-    if (typeof bgEl._inkVis === "number") {
-      startFrac = mode === "in" ? bgEl._inkVis : 1 - bgEl._inkVis;
+  // Writes the data-ink-* attribute the CSS keys off (and, for plates, the
+  // image's opacity) only when it actually changes.
+  function setState(item, state) {
+    if (item.state === state) return;
+    item.state = state;
+    if (item.kind === "text") {
+      item.el.setAttribute("data-ink-text", state);
+    } else if (item.kind === "block") {
+      item.el.setAttribute("data-ink-bg", state);
+    } else {
+      item.el.setAttribute("data-ink-state", state);
+      const img = plateImg(item);
+      if (img) img.style.opacity = state === "done" ? "1" : "0";
     }
+  }
 
-    if (bgEl._bgCancel) {
-      bgEl._bgCancel();
-      bgEl._bgCancel = null;
+  function acquireInk(item) {
+    if (item.kind === "text") {
+      const filter = acquireTextInkFilter();
+      item.el.style.willChange = "filter";
+      item.el.style.filter = `url(#${filter.id})`;
+      item.res = { filter, isDark: isOnDarkStock(item.el) };
+      return true;
     }
 
     const ctx = getSharedGL();
-    if (!ctx) {
-      bgEl.setAttribute("data-ink-bg", mode === "in" ? "done" : "pending");
-      bgEl._inkVis = mode === "in" ? 1 : 0;
+    if (!ctx) return false;
+    const rect = item.box.getBoundingClientRect();
+    let w, h, extra;
+    if (item.kind === "plate") {
+      const img = plateImg(item);
+      const tex = img && img.complete && img.naturalWidth > 0 && getPlateTexture(ctx, img);
+      if (!tex) return false;
+      const dpr = Math.min(window.devicePixelRatio || 1, 1.35);
+      w = clampInt((rect.width || 320) * dpr, 64, GL_SIZE);
+      h = clampInt((rect.height || 320) * dpr, 64, GL_SIZE);
+      extra = { tex, isDark: item.el.dataset.stock === "dark" ? 1 : 0 };
+    } else {
+      // Compact GPU buffer (<= 360x220): ~9x fewer fragments while soaking.
+      const cssW = Math.max(80, rect.width || 400);
+      const cssH = Math.max(48, rect.height || 160);
+      const scale = Math.min(0.4, 360 / cssW, 220 / cssH);
+      w = clampInt(cssW * scale, 64, GL_SIZE);
+      h = clampInt(cssH * scale, 36, GL_SIZE);
+      extra = { cssW, cssH, pal: getBlockPalette(item.el) };
+    }
+
+    const canvas = document.createElement("canvas");
+    canvas.className = item.kind === "plate" ? "ink-canvas" : "ink-bg-canvas";
+    canvas.width = w;
+    canvas.height = h;
+    const ctx2d = canvas.getContext("2d");
+    if (!ctx2d) return false;
+    if (item.kind === "plate") item.box.appendChild(canvas);
+    else item.box.insertBefore(canvas, item.el.nextSibling);
+    item.res = Object.assign({ ctx, canvas, ctx2d, w, h }, extra);
+    return true;
+  }
+
+  function releaseInk(item) {
+    const res = item.res;
+    if (!res) return;
+    item.res = null;
+    if (item.kind === "text") {
+      item.el.style.filter = "";
+      item.el.style.willChange = "";
+      res.filter.release();
+    } else if (res.canvas.parentNode) {
+      res.canvas.parentNode.removeChild(res.canvas);
+    }
+    item.drawn.vis = -1;
+    item.drawn.phase = "";
+  }
+
+  function drawInk(item) {
+    const res = item.res;
+    const v = item.vis;
+    const out = item.phase === "out";
+
+    if (item.kind === "text") {
+      res.filter.update(out ? 1 - v : v, out ? "out" : "in", res.isDark);
       return;
     }
 
-    let timerId = 0;
-    let displayCanvas = null;
-    let job = null;
-    let stopped = false;
+    // Render into the fixed-size shared WebGL canvas's bottom-left sub-rect,
+    // then blit that sub-rect (top-down canvas rows GL_SIZE-h..GL_SIZE).
+    const { gl, buf } = res.ctx;
+    gl.viewport(0, 0, res.w, res.h);
+    gl.scissor(0, 0, res.w, res.h);
+    gl.clear(gl.COLOR_BUFFER_BIT);
+    gl.bindBuffer(gl.ARRAY_BUFFER, buf);
 
-    const cleanup = (finalState) => {
-      stopped = true;
-      if (timerId) clearTimeout(timerId);
-      removeJob(job);
-      if (displayCanvas && displayCanvas.parentNode) {
-        displayCanvas.parentNode.removeChild(displayCanvas);
-      }
-      displayCanvas = null;
-      if (finalState) {
-        bgEl.setAttribute("data-ink-bg", finalState);
-        bgEl._inkVis = finalState === "done" ? 1 : 0;
-      }
-    };
-
-    bgEl._bgCancel = () => cleanup(null);
-    bgEl.setAttribute("data-ink-bg", mode === "in" ? "pending" : "evaporating");
-
-    const startAnim = () => {
-      if (stopped) return;
-      const rect = parent.getBoundingClientRect();
-      const cssW = Math.max(80, rect.width || 400);
-      const cssH = Math.max(48, rect.height || 160);
-      // Compact GPU buffer (<= 360x220) — ~9x fewer fragments while soft-soaking!
-      const scale = Math.min(0.4, 360 / cssW, 220 / cssH);
-      const w = Math.max(64, Math.min(GL_SIZE, Math.round(cssW * scale)));
-      const h = Math.max(36, Math.min(GL_SIZE, Math.round(cssH * scale)));
-
-      displayCanvas = document.createElement("canvas");
-      displayCanvas.className = "ink-bg-canvas";
-      displayCanvas.width = w;
-      displayCanvas.height = h;
-      const ctx2d = displayCanvas.getContext("2d");
-      if (!ctx2d) {
-        cleanup(mode === "in" ? "done" : "pending");
-        return;
-      }
-
-      const pal = getBlockPalette(bgEl);
-      const seed = Math.random() * 70 + 7.1;
-      const remaining = Math.max(180, durationMs * (1 - startFrac));
-      const startTime = performance.now();
-
-      bgEl.setAttribute("data-ink-bg", mode === "in" ? "bleeding" : "evaporating");
-      parent.insertBefore(displayCanvas, bgEl.nextSibling);
-
-      const drawFrame = (q) => {
-        const { gl, blockProg, blockLoc, buf } = ctx;
-        // Render into fixed 512x512 WebGL canvas sub-rect (ZERO framebuffer reallocation!)
-        gl.viewport(0, 0, w, h);
-        gl.scissor(0, 0, w, h);
-        gl.clear(gl.COLOR_BUFFER_BIT);
-
-        gl.useProgram(blockProg);
-        gl.bindBuffer(gl.ARRAY_BUFFER, buf);
-        gl.enableVertexAttribArray(blockLoc.aPos);
-        gl.vertexAttribPointer(blockLoc.aPos, 2, gl.FLOAT, false, 0, 0);
-
-        gl.uniform2f(blockLoc.uSize, w, h);
-        gl.uniform2f(blockLoc.uCssSize, cssW, cssH);
-        gl.uniform1f(blockLoc.uRadius, pal.radius);
-        gl.uniform1f(blockLoc.uProgress, q);
-        gl.uniform1f(blockLoc.uSeed, seed);
-        gl.uniform3fv(blockLoc.uColorA, pal.colA);
-        gl.uniform3fv(blockLoc.uColorB, pal.colB);
-        gl.uniform3fv(blockLoc.uBorderCol, pal.border);
-        gl.uniform1f(blockLoc.uBorderAlpha, pal.borderAlpha);
-        gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
-
-        ctx2d.clearRect(0, 0, w, h);
-        ctx2d.drawImage(ctx.canvas, 0, GL_SIZE - h, w, h, 0, 0, w, h);
-      };
-
-      drawFrame(mode === "in" ? startFrac : 1 - startFrac);
-
-      job = {
-        step(now) {
-          if (stopped) return false;
-          const raw = Math.min(1, (now - startTime) / remaining);
-          const t = startFrac + (1 - startFrac) * raw;
-          const eased = t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2.2) / 2;
-          const q = mode === "in" ? eased : 1 - eased;
-          bgEl._inkVis = Math.max(0, Math.min(1, q));
-          drawFrame(bgEl._inkVis);
-
-          if (raw < 1) return true;
-          cleanup(mode === "in" ? "done" : "pending");
-          bgEl._bgCancel = null;
-          return false;
-        },
-      };
-      addJob(job);
-    };
-
-    if (delayMs > 0) timerId = setTimeout(startAnim, delayMs);
-    else startAnim();
-  }
-
-  // =========================================================================
-  // 4. SHARED-WEBGL WOODCUT PLATE ANIMATION (.ink-plate)
-  // =========================================================================
-
-  function animateInkPlate(plate, mode, seedOffset, delayMs = 0) {
-    const stage = plate.querySelector(".ink-stage");
-    const img = stage && stage.querySelector("img");
-    if (!stage || !img) return;
-
-    const currentState = plate.getAttribute("data-ink-state");
-    if (mode === "in" && (currentState === "done" || currentState === "bleeding")) return;
-    if (mode === "out" && (currentState === "pending" || currentState === "evaporating")) return;
-
-    let startFrac = 0;
-    if (typeof plate._inkVis === "number") {
-      startFrac = mode === "in" ? plate._inkVis : 1 - plate._inkVis;
-    }
-
-    if (plate._inkCancel) {
-      plate._inkCancel();
-      plate._inkCancel = null;
-    }
-
-    let delayTimer = 0;
-    let displayCanvas = null;
-    let job = null;
-    let stopped = false;
-
-    const cleanup = (finalState) => {
-      stopped = true;
-      if (delayTimer) clearTimeout(delayTimer);
-      removeJob(job);
-      if (displayCanvas && displayCanvas.parentNode) {
-        displayCanvas.parentNode.removeChild(displayCanvas);
-      }
-      displayCanvas = null;
-      if (finalState) {
-        img.style.opacity = finalState === "done" ? "1" : "0";
-        plate.setAttribute("data-ink-state", finalState);
-        plate._inkVis = finalState === "done" ? 1 : 0;
-      }
-    };
-
-    plate._inkCancel = () => cleanup(null);
-
-    const startPlate = () => {
-      if (stopped) return;
-      const ctx = getSharedGL();
-      const tex = ctx && getPlateTexture(ctx, img);
-      if (!ctx || !tex) {
-        cleanup(mode === "in" ? "done" : "pending");
-        return;
-      }
-
-      const rect = stage.getBoundingClientRect();
-      const dpr = Math.min(window.devicePixelRatio || 1, 1.35);
-      const w = Math.max(64, Math.min(GL_SIZE, Math.round((rect.width || 320) * dpr)));
-      const h = Math.max(64, Math.min(GL_SIZE, Math.round((rect.height || 320) * dpr)));
-
-      displayCanvas = document.createElement("canvas");
-      displayCanvas.className = "ink-canvas";
-      displayCanvas.width = w;
-      displayCanvas.height = h;
-      const ctx2d = displayCanvas.getContext("2d");
-      if (!ctx2d) {
-        cleanup(mode === "in" ? "done" : "pending");
-        return;
-      }
-
-      const seed = (seedOffset || Math.random() * 50) + 7.3;
-      const isDark = plate.dataset.stock === "dark" ? 1.0 : 0.0;
-      const modeVal = mode === "out" ? 1.0 : 0.0;
-      const baseDuration = mode === "in" ? 1120 : 580;
-      const duration = Math.max(180, baseDuration * (1 - startFrac));
-      const startTime = performance.now();
-
-      const drawFrame = (prog) => {
-        const { gl, plateProg, plateLoc, buf } = ctx;
-        gl.viewport(0, 0, w, h);
-        gl.scissor(0, 0, w, h);
-        gl.clear(gl.COLOR_BUFFER_BIT);
-
-        gl.useProgram(plateProg);
-        gl.bindBuffer(gl.ARRAY_BUFFER, buf);
-        gl.enableVertexAttribArray(plateLoc.aPos);
-        gl.vertexAttribPointer(plateLoc.aPos, 2, gl.FLOAT, false, 0, 0);
-
-        gl.activeTexture(gl.TEXTURE0);
-        gl.bindTexture(gl.TEXTURE_2D, tex);
-
-        gl.uniform2f(plateLoc.uTexel, 1 / w, 1 / h);
-        gl.uniform1f(plateLoc.uProgress, prog);
-        gl.uniform1f(plateLoc.uSeed, seed);
-        gl.uniform1f(plateLoc.uIsDark, isDark);
-        gl.uniform1f(plateLoc.uMode, modeVal);
-        gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
-
-        ctx2d.clearRect(0, 0, w, h);
-        ctx2d.drawImage(ctx.canvas, 0, GL_SIZE - h, w, h, 0, 0, w, h);
-      };
-
-      drawFrame(startFrac);
-      plate.setAttribute("data-ink-state", mode === "in" ? "bleeding" : "evaporating");
-      stage.appendChild(displayCanvas);
-      img.style.opacity = "0";
-
-      job = {
-        step(now) {
-          if (stopped) return false;
-          const raw = Math.min(1, (now - startTime) / duration);
-          const t = startFrac + (1 - startFrac) * raw;
-          const eased =
-            mode === "in"
-              ? t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2.4) / 2
-              : t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2;
-
-          plate._inkVis = mode === "in" ? eased : 1 - eased;
-          drawFrame(eased);
-
-          if (raw < 1) return true;
-          cleanup(mode === "in" ? "done" : "pending");
-          plate._inkCancel = null;
-          return false;
-        },
-      };
-      addJob(job);
-    };
-
-    const launch = () => {
-      if (delayMs > 0) delayTimer = setTimeout(startPlate, delayMs);
-      else startPlate();
-    };
-
-    if (img.complete && img.naturalWidth > 0) {
-      launch();
+    if (item.kind === "plate") {
+      const { plateProg, plateLoc: L } = res.ctx;
+      gl.useProgram(plateProg);
+      gl.enableVertexAttribArray(L.aPos);
+      gl.vertexAttribPointer(L.aPos, 2, gl.FLOAT, false, 0, 0);
+      gl.activeTexture(gl.TEXTURE0);
+      gl.bindTexture(gl.TEXTURE_2D, res.tex);
+      gl.uniform2f(L.uTexel, 1 / res.w, 1 / res.h);
+      gl.uniform1f(L.uProgress, out ? 1 - v : v);
+      gl.uniform1f(L.uSeed, item.seed);
+      gl.uniform1f(L.uIsDark, res.isDark);
+      gl.uniform1f(L.uMode, out ? 1 : 0);
     } else {
-      img.addEventListener("load", launch, { once: true });
-      img.addEventListener("error", () => cleanup("done"), { once: true });
+      const { blockProg, blockLoc: L } = res.ctx;
+      const pal = res.pal;
+      gl.useProgram(blockProg);
+      gl.enableVertexAttribArray(L.aPos);
+      gl.vertexAttribPointer(L.aPos, 2, gl.FLOAT, false, 0, 0);
+      gl.uniform2f(L.uSize, res.w, res.h);
+      gl.uniform2f(L.uCssSize, res.cssW, res.cssH);
+      gl.uniform1f(L.uRadius, pal.radius);
+      gl.uniform1f(L.uProgress, v);
+      gl.uniform1f(L.uSeed, item.seed);
+      gl.uniform3fv(L.uColorA, pal.colA);
+      gl.uniform3fv(L.uColorB, pal.colB);
+      gl.uniform3fv(L.uBorderCol, pal.border);
+      gl.uniform1f(L.uBorderAlpha, pal.borderAlpha);
+    }
+    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+
+    res.ctx2d.clearRect(0, 0, res.w, res.h);
+    res.ctx2d.drawImage(res.ctx.canvas, 0, GL_SIZE - res.h, res.w, res.h, 0, 0, res.w, res.h);
+  }
+
+  function applyInk(item) {
+    const v = item.vis;
+    if (v <= 0 || v >= 1) {
+      // Release before setState so a plate's image appears in the same frame
+      // its canvas leaves (no blank handoff).
+      releaseInk(item);
+      setState(item, v >= 1 ? "done" : "pending");
+      return;
+    }
+    if (!item.res && !acquireInk(item)) {
+      // No WebGL (or plate image not decoded yet): snap instead of animating.
+      setState(item, v >= 0.5 ? "done" : "pending");
+      return;
+    }
+    setState(item, item.phase === "out" ? "evaporating" : "bleeding");
+    if (item.drawn.vis !== v || item.drawn.phase !== item.phase) {
+      drawInk(item);
+      item.drawn.vis = v;
+      item.drawn.phase = item.phase;
     }
   }
 
   // =========================================================================
-  // 5. RECYCLED POOL OF PRE-BAKED-NOISE SVG TEXT FILTERS (ZERO DOM CHURN)
+  // 3. RECYCLED POOL OF PRE-BAKED-NOISE SVG TEXT FILTERS (ZERO DOM CHURN)
   // =========================================================================
 
   const SVG_NS = "http://www.w3.org/2000/svg";
@@ -846,97 +705,30 @@
     );
   }
 
-  function animateInkText(el, mode, delayMs = 0, durationMs = 920) {
-    const currentState = el.getAttribute("data-ink-text");
-    if (mode === "in" && (currentState === "done" || currentState === "bleeding")) return;
-    if (mode === "out" && (currentState === "pending" || currentState === "evaporating")) return;
-
-    let startFrac = 0;
-    if (typeof el._inkVis === "number") {
-      startFrac = mode === "in" ? el._inkVis : 1 - el._inkVis;
-    }
-
-    if (el._textInkCancel) {
-      el._textInkCancel();
-      el._textInkCancel = null;
-    }
-
-    const isDark = isOnDarkStock(el);
-    let timerId = 0;
-    let filterObj = null;
-    let job = null;
-    let stopped = false;
-
-    const cleanup = (finalState) => {
-      stopped = true;
-      if (timerId) clearTimeout(timerId);
-      removeJob(job);
-      el.style.filter = "";
-      el.style.willChange = "";
-      if (filterObj) {
-        filterObj.release();
-        filterObj = null;
-      }
-      if (finalState) {
-        el.setAttribute("data-ink-text", finalState);
-        el._inkVis = finalState === "done" ? 1 : 0;
-      }
-    };
-
-    el._textInkCancel = () => cleanup(null);
-    el.setAttribute("data-ink-text", mode === "in" ? "pending" : "evaporating");
-
-    const startAnim = () => {
-      if (stopped) return;
-      filterObj = acquireTextInkFilter();
-      filterObj.update(startFrac, mode, isDark);
-
-      el.style.willChange = "filter";
-      el.style.filter = `url(#${filterObj.id})`;
-      el.setAttribute("data-ink-text", mode === "in" ? "bleeding" : "evaporating");
-
-      const remaining = Math.max(180, durationMs * (1 - startFrac));
-      const startTime = performance.now();
-      // ProMotion-safe ~60Hz cadence for SVG filter DOM mutations (prevents 120Hz CPU overload)
-      let lastSvgUpdate = 0;
-
-      job = {
-        step(now) {
-          if (stopped) return false;
-          const raw = Math.min(1, (now - startTime) / remaining);
-          if (raw < 1 && now - lastSvgUpdate < 16) return true;
-          lastSvgUpdate = now;
-
-          const t = startFrac + (1 - startFrac) * raw;
-          let eased;
-          if (mode === "in") {
-            eased =
-              t < 0.45
-                ? 2.2 * t * t
-                : 1 - (Math.pow(1 - t, 2.5) * 0.55) / Math.pow(0.55, 2.5);
-          } else {
-            eased = t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2;
-          }
-          const prog = Math.max(0, Math.min(1, eased));
-          el._inkVis = mode === "in" ? prog : 1 - prog;
-          filterObj.update(prog, mode, isDark);
-
-          if (raw < 1) return true;
-          cleanup(mode === "in" ? "done" : "pending");
-          el._textInkCancel = null;
-          return false;
-        },
-      };
-      addJob(job);
-    };
-
-    if (delayMs > 0) timerId = setTimeout(startAnim, delayMs);
-    else startAnim();
-  }
-
   // =========================================================================
-  // 6. TWO-PASS PRESS LIFECYCLE & CONTINUOUS SCROLL OBSERVER
+  // 4. SCROLL-BOUND ENGINE — one RAF loop eases each vis toward its target
   // =========================================================================
+
+  const dbg = (window.__pressDebug = {
+    ready: false,
+    idle: true,
+    gate: null,
+    snapshot() {
+      return items.map((item) => {
+        const r = item.box.getBoundingClientRect();
+        return {
+          kind: item.kind,
+          pinned: item.pinned,
+          vis: item.vis,
+          target: item.target,
+          phase: item.phase,
+          hasRes: Boolean(item.res),
+          top: r.top,
+          bottom: r.bottom,
+        };
+      });
+    },
+  });
 
   function waitForFonts(maxMs) {
     if (!document.fonts || !document.fonts.ready) {
@@ -948,194 +740,133 @@
     ]);
   }
 
-  function isProtectedBoundary(el) {
-    if (el.closest("header.site-header") && window.scrollY < 70) return true;
-    if (el.closest("footer.site-footer")) {
-      const distBottom =
-        document.documentElement.scrollHeight - (window.scrollY + window.innerHeight);
-      if (distBottom < 110) return true;
+  // Reads every item's rect and sets its target ink level + phase. Items more
+  // than half a viewport off screen snap to 0 and drop their canvas/filter.
+  function measure() {
+    const vh = window.innerHeight;
+    const scrollY = window.scrollY;
+    const maxScroll = Math.max(0, docEl.scrollHeight - vh);
+    for (const item of items) {
+      if (item.pinned) {
+        item.target = 1;
+        continue;
+      }
+      const r = item.box.getBoundingClientRect();
+      if (r.width === 0 && r.height === 0) {
+        item.target = item.vis = 1; // not rendered (display: none)
+        applyInk(item);
+        continue;
+      }
+      if (r.bottom < -0.5 * vh || r.top > 1.5 * vh) {
+        item.target = 0;
+        if (item.vis !== 0 || item.res) {
+          item.vis = 0;
+          applyInk(item);
+        }
+        continue;
+      }
+      const t = M.inkTarget(r.top, r.bottom, vh, scrollY, maxScroll);
+      item.target = t.vis;
+      item.phase = t.phase;
     }
-    return false;
   }
 
-  function isInActiveBand(el) {
-    const r = el.getBoundingClientRect();
-    const vh = window.innerHeight;
-    return r.bottom > vh * 0.06 && r.top < vh * 0.94;
+  function effectiveTarget(item, now) {
+    return item.target;
+  }
+
+  let rafId = 0;
+  let lastNow = 0;
+  let measureQueued = false;
+
+  function wake() {
+    if (rafId) return;
+    dbg.idle = false;
+    rafId = requestAnimationFrame(tick);
+  }
+
+  function tick(now) {
+    rafId = 0;
+    if (measureQueued) {
+      measureQueued = false;
+      measure();
+    }
+    const dt = lastNow ? Math.min(64, now - lastNow) : 16.7;
+    lastNow = now;
+
+    let busy = false;
+    for (const item of items) {
+      const eff = effectiveTarget(item, now);
+      if (item.vis !== eff) {
+        item.vis = M.smoothToward(item.vis, eff, dt);
+        applyInk(item);
+        if (item.vis !== eff) busy = true;
+      } else if (item.res && item.drawn.phase !== item.phase) {
+        applyInk(item);
+      }
+    }
+
+    if (busy || measureQueued) {
+      rafId = requestAnimationFrame(tick);
+    } else {
+      lastNow = 0;
+      dbg.idle = true;
+    }
+  }
+
+  function onViewportChange() {
+    measureQueued = true;
+    wake();
+  }
+
+  function makeItem(el, kind, box, seed) {
+    return {
+      el,
+      kind,
+      box,
+      pinned: Boolean(el.closest("header.site-header")),
+      seed,
+      vis: 0,
+      target: 0,
+      phase: "in",
+      intro: null,
+      res: null,
+      state: null,
+      drawn: { vis: -1, phase: "" },
+    };
+  }
+
+  function buildItems() {
+    const list = [];
+    document.querySelectorAll(".ink-bg").forEach((el, i) => {
+      if (el.parentElement) list.push(makeItem(el, "block", el.parentElement, i * 9.1 + 7.1));
+    });
+    document.querySelectorAll(".ink-plate").forEach((el, i) => {
+      const stage = el.querySelector(".ink-stage");
+      if (stage && stage.querySelector("img")) {
+        list.push(makeItem(el, "plate", stage, (i + 1) * 13.7 + 7.3));
+      }
+    });
+    document.querySelectorAll(".ink-text, .ink-reveal").forEach((el, i) => {
+      list.push(makeItem(el, "text", el, i));
+    });
+    return list;
   }
 
   function startPress() {
     getSharedGL();
     buildPrebakedGrainUri();
-
-    const blocks = Array.from(document.querySelectorAll(".ink-bg"));
-    const plates = Array.from(document.querySelectorAll(".ink-plate"));
-    const textTargets = Array.from(document.querySelectorAll(".ink-text, .ink-reveal"));
-
-    blocks.forEach((b) => {
-      b.setAttribute("data-ink-bg", "pending");
-      b._inkVis = 0;
-    });
-
-    plates.forEach((p, idx) => {
-      p.setAttribute("data-ink-state", "pending");
-      p._inkVis = 0;
-      const stage = p.querySelector(".ink-stage");
-      if (stage) {
-        stage.title = "Click to re-ink plate";
-        stage.addEventListener("click", () => {
-          if (p._inkCancel) p._inkCancel();
-          p.setAttribute("data-ink-state", "pending");
-          p._inkVis = 0;
-          animateInkPlate(p, "in", Math.random() * 90 + idx * 11, 0);
-        });
-      }
-    });
-
-    textTargets.forEach((el) => {
-      el.setAttribute("data-ink-text", "pending");
-      el._inkVis = 0;
-    });
+    items = buildItems();
+    items.forEach((item) => setState(item, "pending"));
 
     docEl.classList.remove("press-boot");
 
-    let blockStep = 0;
-    blocks.forEach((b) => {
-      if (isInActiveBand(b) || isProtectedBoundary(b)) {
-        animateInkBlock(b, "in", blockStep * 130, 900);
-        blockStep += 1;
-      }
-    });
+    window.addEventListener("scroll", onViewportChange, { passive: true });
+    window.addEventListener("resize", onViewportChange, { passive: true });
 
-    let textStep = 0;
-    textTargets.forEach((el) => {
-      if (isInActiveBand(el) || isProtectedBoundary(el)) {
-        const extra = isOnDarkStock(el) ? 140 : 40;
-        animateInkText(el, "in", extra + textStep * 80, 1000);
-        textStep += 1;
-      }
-    });
-
-    plates.forEach((p, idx) => {
-      if (isInActiveBand(p)) {
-        const extra = p.dataset.stock === "dark" ? 190 : 120;
-        animateInkPlate(p, "in", (idx + 1) * 13.7, extra);
-      }
-    });
-
-    let observerReady = false;
-    setTimeout(() => {
-      observerReady = true;
-    }, 200);
-
-    const blockObserver = new IntersectionObserver(
-      (entries) => {
-        if (!observerReady) return;
-        entries.forEach((entry) => {
-          const b = entry.target;
-          if (entry.isIntersecting || isProtectedBoundary(b)) {
-            animateInkBlock(b, "in", 0, 880);
-          } else {
-            animateInkBlock(b, "out", 85, 580);
-          }
-        });
-      },
-      { threshold: 0, rootMargin: "-5% 0px -5% 0px" }
-    );
-    blocks.forEach((b) => blockObserver.observe(b));
-
-    const textObserver = new IntersectionObserver(
-      (entries) => {
-        if (!observerReady) return;
-        let enterWave = 0;
-        entries.forEach((entry) => {
-          const el = entry.target;
-          if (entry.isIntersecting || isProtectedBoundary(el)) {
-            const delay = (isOnDarkStock(el) ? 120 : 0) + enterWave * 65;
-            animateInkText(el, "in", delay, 920);
-            enterWave += 1;
-          } else {
-            animateInkText(el, "out", 0, 520);
-          }
-        });
-      },
-      { threshold: 0, rootMargin: "-6% 0px -6% 0px" }
-    );
-    textTargets.forEach((el) => textObserver.observe(el));
-
-    const plateObserver = new IntersectionObserver(
-      (entries) => {
-        if (!observerReady) return;
-        entries.forEach((entry) => {
-          const plate = entry.target;
-          const idx = plates.indexOf(plate);
-          if (entry.isIntersecting) {
-            const delay = plate.dataset.stock === "dark" ? 140 : 40;
-            animateInkPlate(plate, "in", (idx + 1) * 13.7 + Math.random() * 15, delay);
-          } else {
-            animateInkPlate(plate, "out", (idx + 1) * 19.3, 0);
-          }
-        });
-      },
-      { threshold: 0, rootMargin: "-6% 0px -6% 0px" }
-    );
-    plates.forEach((p) => plateObserver.observe(p));
-
-    let scrollTicking = false;
-    window.addEventListener(
-      "scroll",
-      () => {
-        if (scrollTicking) return;
-        scrollTicking = true;
-        requestAnimationFrame(() => {
-          scrollTicking = false;
-          if (window.scrollY < 70) {
-            blocks.forEach((b) => {
-              if (b.closest("header.site-header")) animateInkBlock(b, "in", 0, 720);
-            });
-            textTargets.forEach((el) => {
-              if (el.closest("header.site-header")) animateInkText(el, "in", 90, 680);
-            });
-          }
-          const distBottom =
-            document.documentElement.scrollHeight - (window.scrollY + window.innerHeight);
-          if (distBottom < 110) {
-            textTargets.forEach((el) => {
-              if (el.closest("footer.site-footer")) animateInkText(el, "in", 0, 780);
-            });
-          }
-        });
-      },
-      { passive: true }
-    );
-
-    const reinkBtn = document.querySelector("[data-reink-all]");
-    if (reinkBtn) {
-      reinkBtn.addEventListener("click", () => {
-        const visBlocks = blocks.filter((b) => isInActiveBand(b) || isProtectedBoundary(b));
-        const visPlates = plates.filter(isInActiveBand);
-        const visText = textTargets.filter((el) => isInActiveBand(el) || isProtectedBoundary(el));
-
-        visBlocks.forEach((b, i) => {
-          if (b._bgCancel) b._bgCancel();
-          b.setAttribute("data-ink-bg", "pending");
-          b._inkVis = 0;
-          animateInkBlock(b, "in", i * 100, 860);
-        });
-        (visPlates.length ? visPlates : plates).forEach((p, i) => {
-          if (p._inkCancel) p._inkCancel();
-          p.setAttribute("data-ink-state", "pending");
-          p._inkVis = 0;
-          animateInkPlate(p, "in", Math.random() * 100, 140 + i * 120);
-        });
-        visText.forEach((el, i) => {
-          if (el._textInkCancel) el._textInkCancel();
-          el.setAttribute("data-ink-text", "pending");
-          el._inkVis = 0;
-          animateInkText(el, "in", 100 + i * 65, 880);
-        });
-      });
-    }
+    measure();
+    wake();
+    dbg.ready = true;
   }
 
   function boot() {

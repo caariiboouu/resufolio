@@ -1,0 +1,190 @@
+// Browser tests for scroll-bound ink — run with: node --test tests/browser/
+import { after, before, test } from "node:test";
+import assert from "node:assert/strict";
+import { launchBrowser } from "./cdp.mjs";
+
+const VH = 900;
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+let browser;
+before(async () => {
+  browser = await launchBrowser({ width: 1280, height: VH });
+});
+after(async () => {
+  await browser?.close();
+});
+
+async function openReady(path = "/", opts) {
+  const page = await browser.open(path, opts);
+  await page.waitFor("window.__pressDebug && __pressDebug.ready", 8000);
+  await settle(page);
+  return page;
+}
+
+async function settle(page) {
+  await sleep(50);
+  await page.waitFor("__pressDebug.idle", 4000);
+}
+
+const snap = (page) => page.eval("__pressDebug.snapshot()");
+const maxScroll = (page) =>
+  page.eval("document.documentElement.scrollHeight - window.innerHeight");
+
+function assertAllInked(items, label) {
+  const bad = items.filter((i) => i.vis !== 1);
+  assert.equal(
+    bad.length,
+    0,
+    `${label}: ${bad.length} not fully inked: ${JSON.stringify(bad.slice(0, 3))}`
+  );
+}
+
+test("parked element in bottom band stays partial and stable", async () => {
+  const page = await openReady();
+  const items = await snap(page);
+  const idx = items.findIndex((i) => i.kind === "text" && !i.pinned && i.top > 1800);
+  assert.ok(idx >= 0, "need a text item below 1800px");
+  await page.scrollTo(items[idx].top - 810);
+  await settle(page);
+  const expected = await page.eval("PressInkMath.shapeBand(0.5)");
+  const parked = (await snap(page))[idx];
+  assert.ok(Math.abs(parked.vis - expected) <= 0.02, `vis ${parked.vis} vs ${expected}`);
+  assert.equal(parked.phase, "in");
+  assert.equal(parked.hasRes, true);
+  await sleep(500);
+  assert.equal((await snap(page))[idx].vis, parked.vis);
+  assert.deepEqual(page.exceptions, []);
+  await page.close();
+});
+
+test("max scroll inks everything visible", async () => {
+  const page = await openReady();
+  await page.scrollTo(await maxScroll(page));
+  await settle(page);
+  const visible = (await snap(page)).filter((i) => i.top < VH && i.bottom >= 0.12 * VH);
+  assert.ok(visible.length > 0);
+  assertAllInked(visible, "at max scroll");
+  assert.deepEqual(page.exceptions, []);
+  await page.close();
+});
+
+test("scroll back to top inks everything visible", async () => {
+  const page = await openReady();
+  await page.scrollTo(await maxScroll(page));
+  await settle(page);
+  await page.scrollTo(0);
+  await settle(page);
+  const items = await snap(page);
+  assertAllInked(
+    items.filter((i) => i.bottom > 0 && i.top <= 0.8 * VH),
+    "at scroll 0"
+  );
+  const pinned = items.filter((i) => i.pinned);
+  assert.ok(pinned.length > 0, "header items should be pinned");
+  assertAllInked(pinned, "pinned");
+  assert.deepEqual(page.exceptions, []);
+  await page.close();
+});
+
+test("no leaked canvases or filters after a jump", async () => {
+  const page = await openReady();
+  await page.scrollTo(await maxScroll(page));
+  await settle(page);
+  const items = await snap(page);
+  const withRes = items.filter((i) => i.hasRes);
+  const live = await page.eval(`
+    document.querySelectorAll("canvas.ink-canvas, canvas.ink-bg-canvas").length +
+    Array.from(document.querySelectorAll("*")).filter((e) => (e.style.filter || "").includes("url(")).length
+  `);
+  assert.equal(live, withRes.length, "live canvases+filters must match items holding resources");
+  for (const i of withRes) assert.ok(i.vis > 0 && i.vis < 1, `hasRes item at vis ${i.vis}`);
+  assert.deepEqual(page.exceptions, []);
+  await page.close();
+});
+
+test("resize keeps resting items inked", async () => {
+  const page = await openReady();
+  await page.scrollTo(1500);
+  await settle(page);
+  await page.resize(1280, 700);
+  await settle(page);
+  const resting = (await snap(page)).filter((i) => i.bottom >= 0.12 * 700 && i.top <= 0.8 * 700);
+  assert.ok(resting.length > 0);
+  assertAllInked(resting, "after resize to 700");
+  await page.resize(1280, VH);
+  assert.deepEqual(page.exceptions, []);
+  await page.close();
+});
+
+const HANDOFF_SAMPLER = `
+  window.__handoff = { samples: 0, violations: [] };
+  (function loop() {
+    requestAnimationFrame(() => {
+      const d = window.__pressDebug;
+      if (d && d.ready) {
+        const plates = document.querySelectorAll(".ink-plate");
+        d.snapshot().filter((i) => i.kind === "plate").forEach((item, n) => {
+          const img = plates[n] && plates[n].querySelector(".ink-stage img");
+          if (!img) return;
+          window.__handoff.samples++;
+          const op = getComputedStyle(img).opacity;
+          if (item.vis > 0 && !item.hasRes && op !== "1") {
+            window.__handoff.violations.push({ n, vis: item.vis, op });
+          }
+        });
+      }
+      loop();
+    });
+  })();
+`;
+
+test("plate handoff has no blank frame", async () => {
+  const page = await browser.open("/", { preload: HANDOFF_SAMPLER });
+  await page.waitFor("window.__pressDebug && __pressDebug.ready", 8000);
+  const hasGl = await page.eval(`Boolean(document.createElement("canvas").getContext("webgl"))`);
+  assert.equal(hasGl, true, "handoff test needs the WebGL path");
+  await sleep(2000);
+  await settle(page);
+  const h = await page.eval("window.__handoff");
+  assert.ok(h.samples > 0, "sampler saw no plates");
+  const plates = (await snap(page)).filter((i) => i.kind === "plate" && i.vis === 1);
+  assert.ok(plates.length > 0, "no plate finished inking");
+  assert.deepEqual(h.violations.slice(0, 5), [], "plate went blank at handoff");
+  assert.deepEqual(page.exceptions, []);
+  await page.close();
+});
+
+test("no-WebGL fallback shows content", async () => {
+  const noGl = await launchBrowser({ width: 1280, height: VH, args: ["--disable-3d-apis"] });
+  try {
+    const page = await noGl.open("/");
+    await page.waitFor("window.__pressDebug && __pressDebug.ready", 8000);
+    await sleep(50);
+    await page.waitFor("__pressDebug.idle", 4000);
+    const hasGl = await page.eval(`Boolean(document.createElement("canvas").getContext("webgl"))`);
+    assert.equal(hasGl, false, "WebGL should be disabled in this browser");
+    const result = await page.eval(`(() => {
+      const plates = document.querySelectorAll(".ink-plate");
+      const blocks = document.querySelectorAll(".ink-bg");
+      const s = __pressDebug.snapshot();
+      const bad = [];
+      let p = 0, b = 0, checked = 0;
+      for (const i of s) {
+        if (i.kind === "plate") {
+          const img = plates[p++].querySelector(".ink-stage img");
+          if (i.vis >= 0.5) { checked++; if (getComputedStyle(img).opacity !== "1") bad.push(["plate", i.vis]); }
+        } else if (i.kind === "block") {
+          const el = blocks[b++];
+          if (i.vis >= 0.5) { checked++; if (el.getAttribute("data-ink-bg") !== "done") bad.push(["block", i.vis]); }
+        }
+      }
+      return { checked, bad };
+    })()`);
+    assert.ok(result.checked > 0, "nothing on screen to check");
+    assert.deepEqual(result.bad, []);
+    assert.deepEqual(page.exceptions, []);
+    await page.close();
+  } finally {
+    await noGl.close();
+  }
+});
