@@ -19,6 +19,12 @@
     window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
   const docEl = document.documentElement;
+
+  // Page navigation works with or without ink: htmx swaps <main>, and the
+  // ink engine below registers how to lift and print around the swap.
+  const navHooks = { leave: null, enter: null };
+  installNav(navHooks);
+
   // Without the math (ink-math.js failed to load) nothing can ink, so the
   // page shows as plain print rather than staying blank.
   if (reducedMotion || !window.PressInkMath) {
@@ -764,7 +770,7 @@
   // 4. SCROLL-BOUND ENGINE — one RAF loop eases each vis toward its target
   // =========================================================================
 
-  const dbg = (window.__pressDebug = {
+  const dbg = (window.__pressDebug = Object.assign(window.__pressDebug || {}, {
     ready: false,
     idle: true,
     gate: null,
@@ -783,7 +789,7 @@
         };
       });
     },
-  });
+  }));
 
   // Load intro: per-kind durations (~1.5x the old timed animations).
   const INTRO_MS = { text: 1400, block: 1300, plate: 1700, mark: 1700 };
@@ -1070,6 +1076,103 @@
     measure();
     startIntro(onScreenByTop(), 90);
     dbg.ready = true;
+  }
+
+  // =========================================================================
+  // 5. PAGE NAVIGATION — htmx swaps <main>; the header never leaves
+  // =========================================================================
+  // Only links to the three pages carry hx-boost (in the markup), so PDFs,
+  // downloads and other links load normally. The ink engine registers
+  // hooks.leave (lift the old page; resolves on blank paper) and hooks.enter
+  // (called with the new <main> in the same task as the swap, so it is never
+  // painted un-inked). Snapshots are off (hx-history="false"): Back/Forward
+  // fetch the page fresh and run the same lift-and-print.
+
+  // Canonical route ("/", "/projects/", "/resume/") for a same-origin page
+  // link, else null. Self-contained: with ink off, press.js returns before
+  // any later const in this file is initialized.
+  function routeOf(href) {
+    let url;
+    try {
+      url = new URL(href, location.href);
+    } catch (_err) {
+      return null;
+    }
+    if (url.origin !== location.origin) return null;
+    const path = url.pathname.replace(/index\.html$/, "").replace(/\/?$/, "/");
+    return path === "/" || path === "/projects/" || path === "/resume/" ? path : null;
+  }
+
+  function syncNavCurrent() {
+    const here = routeOf(location.href);
+    document.querySelectorAll("header nav a").forEach((a) => {
+      if (routeOf(a.href) === here) a.setAttribute("aria-current", "page");
+      else a.removeAttribute("aria-current");
+    });
+  }
+
+  function installNav(hooks) {
+    const debug = (window.__pressDebug = window.__pressDebug || {});
+    const nav = (debug.nav = { busy: false, swaps: 0 });
+    if (!window.htmx || !document.body) return;
+    const body = document.body;
+    let main = document.querySelector("main");
+    let pendingPath = null;
+    const leave = () => Promise.resolve(hooks.leave ? hooks.leave() : undefined);
+
+    // A boosted page link: hold the request until the old page has lifted.
+    body.addEventListener("htmx:confirm", (evt) => {
+      const elt = evt.detail.elt;
+      if (!(elt instanceof HTMLAnchorElement)) return;
+      const route = routeOf(elt.href);
+      if (!route) return;
+      evt.preventDefault();
+      // One navigation at a time; the current page's own link does nothing.
+      if (nav.busy || route === routeOf(location.href)) return;
+      nav.busy = true;
+      pendingPath = elt.href;
+      leave().then(() => evt.detail.issueRequest(true));
+    });
+
+    // Back/Forward (no snapshot to restore): lift, then fetch the page.
+    body.addEventListener("htmx:historyCacheMiss", (evt) => {
+      evt.preventDefault();
+      nav.busy = true;
+      pendingPath = evt.detail.path;
+      leave().then(() =>
+        window.htmx.ajax("GET", evt.detail.path, {
+          source: body,
+          target: "main",
+          select: "main",
+          swap: "outerHTML show:window:top",
+        })
+      );
+    });
+
+    body.addEventListener("htmx:afterSwap", () => {
+      const next = document.querySelector("main");
+      if (!next || next === main) return;
+      main = next;
+      nav.swaps += 1;
+      syncNavCurrent();
+      if (hooks.enter) hooks.enter(next);
+    });
+
+    body.addEventListener("htmx:afterSettle", () => {
+      nav.busy = false;
+    });
+
+    // A failed fetch must never leave the visitor on blank paper: load the
+    // page the ordinary way.
+    const fallback = () => {
+      if (!nav.busy || !pendingPath) return;
+      const url = new URL(pendingPath, location.href);
+      if (url.pathname === location.pathname) location.reload();
+      else location.assign(url.href);
+    };
+    ["htmx:responseError", "htmx:sendError", "htmx:timeout", "htmx:swapError"].forEach((name) =>
+      body.addEventListener(name, fallback)
+    );
   }
 
   function boot() {

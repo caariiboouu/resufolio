@@ -25,8 +25,8 @@
   <meta property="og:image:alt" content="Joel Cuthriell wordmark. UI/UX design and engineering." />
   <meta name="twitter:card" content="summary_large_image" />
 </head>
-<body>
-  <header class="site-header">
+<body hx-history="false" hx-select="main" hx-target="main" hx-swap="outerHTML show:window:top">
+  <header class="site-header" hx-boost="true">
     <div class="ink-bg" aria-hidden="true"></div>
     <div class="container bar">
       <a class="brand ink-text" href="/">
@@ -193,8 +193,8 @@
         <div class="footer-meta">
           <div class="footer-links">
             <a href="mailto:joel@cuthriell.com" data-cms-href="mailto:global.email" data-cms="global.email">joel@cuthriell.com</a>
-            <a href="/">About</a>
-            <a href="/projects/">Projects</a>
+            <a hx-boost="true" href="/">About</a>
+            <a hx-boost="true" href="/projects/">Projects</a>
           </div>
         </div>
       </div>
@@ -205,6 +205,7 @@
     </footer>
   </main>
 
+  <script src="/vendor/htmx-2.0.11.min.js" defer></script>
   <script src="/ink-math.js?v=12" defer></script>
   <script src="/press.js?v=13" defer></script>
 </body>

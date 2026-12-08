@@ -25,8 +25,8 @@
   <meta property="og:image:alt" content="Joel Cuthriell wordmark. UI/UX design and engineering." />
   <meta name="twitter:card" content="summary_large_image" />
 </head>
-<body>
-  <header class="site-header">
+<body hx-history="false" hx-select="main" hx-target="main" hx-swap="outerHTML show:window:top">
+  <header class="site-header" hx-boost="true">
     <div class="ink-bg" aria-hidden="true"></div>
     <div class="container bar">
       <a class="brand ink-text" href="/">
@@ -59,8 +59,8 @@
             I’m Joel Cuthriell—a UI/UX designer and software engineer with over a decade of work where visual craft meets architecture. I ship fast, durable web platforms by day and push into native apps, graphics, and low-level systems whenever a problem asks for it.
           </p>
           <div class="btn-row ink-text">
-            <a class="btn btn-ink" href="/projects/" data-cms="home.hero.primaryCta">Selected Work</a>
-            <a class="btn btn-outline" href="/resume/" data-cms="home.hero.secondaryCta">Read Resume</a>
+            <a hx-boost="true" class="btn btn-ink" href="/projects/" data-cms="home.hero.primaryCta">Selected Work</a>
+            <a hx-boost="true" class="btn btn-outline" href="/resume/" data-cms="home.hero.secondaryCta">Read Resume</a>
             <a class="btn btn-link" href="mailto:joel@cuthriell.com" data-cms-href="mailto:global.email" data-cms="global.email">joel@cuthriell.com</a>
           </div>
         </div>
@@ -283,8 +283,8 @@
         <div class="footer-meta">
           <div class="footer-links">
             <a href="mailto:joel@cuthriell.com" data-cms-href="mailto:global.email" data-cms="global.email">joel@cuthriell.com</a>
-            <a href="/projects/">Projects</a>
-            <a href="/resume/">Resume</a>
+            <a hx-boost="true" href="/projects/">Projects</a>
+            <a hx-boost="true" href="/resume/">Resume</a>
             <a href="https://github.com/caariiboouu" data-cms-href="global.githubUrl" target="_blank" rel="noopener noreferrer">GitHub</a>
           </div>
           <button type="button" class="reink-btn" data-reink-all>Re-ink page</button>
@@ -297,6 +297,7 @@
     </footer>
   </main>
 
+  <script src="/vendor/htmx-2.0.11.min.js" defer></script>
   <script src="/ink-math.js?v=12" defer></script>
   <script src="/press.js?v=13" defer></script>
 </body>
