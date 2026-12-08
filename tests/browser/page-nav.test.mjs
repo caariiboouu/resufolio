@@ -284,3 +284,32 @@ test("navigating from deep scroll lands at the top, inked", async () => {
   assert.deepEqual(page.exceptions, []);
   await page.close();
 });
+
+// Every lifting item may only lose ink until the swap; a rise means it
+// flashed to paper and came back.
+const LIFT_RISE = `window.__rise = [];
+  (function loop() {
+    requestAnimationFrame(() => {
+      const d = window.__pressDebug;
+      if (d && d.nav && d.nav.busy && d.nav.swaps === 0 && d.snapshot) {
+        const s = d.snapshot();
+        if (window.__prevVis) {
+          s.forEach((it, i) => {
+            const p = window.__prevVis[i];
+            if (!it.pinned && p !== undefined && it.vis > p + 1e-6) window.__rise.push([i, +p.toFixed(3), +it.vis.toFixed(3)]);
+          });
+        }
+        window.__prevVis = s.map((it) => it.vis);
+      }
+      loop();
+    });
+  })();`;
+
+test("the lift only ever removes ink", async () => {
+  const page = await openReady("/", { preload: LIFT_RISE });
+  await click(page, 'header nav a[href="/projects/"]');
+  await waitForSwap(page, "/projects/");
+  const rise = await page.eval("window.__rise");
+  assert.deepEqual(rise.slice(0, 5), [], `${rise.length} items rose during the lift`);
+  await page.close();
+});

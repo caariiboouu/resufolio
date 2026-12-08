@@ -69,11 +69,12 @@
     return elapsed + Math.min(dtMs, INTRO_MAX_STEP_MS);
   }
 
-  // Ink level for a point on an intro timeline. t < 0 is the stagger delay.
-  // outDur evaporates from `from`, hold rests on blank, then dur bleeds in.
-  // Past the end, the level is the scroll target.
+  // Ink level for a point on an intro timeline. t < 0 is the stagger delay,
+  // which holds the starting level (blank for an ink-in, full ink for a
+  // staggered lift). outDur evaporates from `from`, hold rests on blank,
+  // then dur bleeds in. Past the end, the level is the scroll target.
   function introVis(t, from, outDur, hold, dur, target) {
-    if (t < 0) return 0;
+    if (t < 0) return Math.min(target, from);
     if (t < outDur) return Math.min(target, from * (1 - introClock(t, outDur)));
     if (t < outDur + hold) return 0;
     const inkT = t - outDur - hold;

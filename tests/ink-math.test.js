@@ -99,6 +99,14 @@ test("introVis plays evaporate, hold, then bleed, and ends on the target", () =>
 
 // ---- Mask-frame ink (blocks, logo, and everything on phones) ----
 
+test("introVis holds the starting level until its delay passes", () => {
+  // A staggered lift waits at full ink, not blank paper.
+  assert.equal(M.introVis(-10, 0.8, 500, 0, 0, 1), 0.8);
+  assert.equal(M.introVis(-10, 1, 500, 0, 0, 0.6), 0.6, "never above the scroll target");
+  // An ink-in from blank still waits blank.
+  assert.equal(M.introVis(-10, 0, 0, 0, 1400, 1), 0);
+});
+
 test("maskAlpha coverage tracks the ink level across the whole range", () => {
   const ranks = Array.from({ length: 2000 }, (_, i) => (i + 0.5) / 2000);
   for (const q of [0.04, 0.25, 0.5, 0.75, 0.96]) {
