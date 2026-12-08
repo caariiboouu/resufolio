@@ -2,11 +2,11 @@
   "use strict";
 
   const PLATE_META = {
-    architecture: { img: "/illustrations/plate-2-architecture.png", dark: true },
-    tactile: { img: "/illustrations/plate-3-tactile.png", dark: false },
-    systems: { img: "/illustrations/plate-4-systems.png", dark: true },
-    workflows: { img: "/illustrations/plate-5-workflows.png", dark: false },
-    physical: { img: "/illustrations/plate-6-physical.png", dark: false },
+    architecture: { img: "/illustrations/plate-2-architecture.webp", dark: true },
+    tactile: { img: "/illustrations/plate-3-tactile.webp", dark: false },
+    systems: { img: "/illustrations/plate-4-systems.webp", dark: true },
+    workflows: { img: "/illustrations/plate-5-workflows.webp", dark: false },
+    physical: { img: "/illustrations/plate-6-physical.webp", dark: false },
   };
 
   let state = {
@@ -156,7 +156,7 @@
           ]),
           areaField("SEO Meta Description", home.metaDescription, (v) => (home.metaDescription = v), 2),
         ],
-        { img: "/illustrations/plate-1-hero.png", dark: false }
+        { img: "/illustrations/plate-1-hero.webp", dark: false }
       )
     );
 

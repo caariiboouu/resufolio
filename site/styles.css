@@ -50,38 +50,15 @@ body {
   position: relative;
   min-height: 100vh;
   background-color: var(--paper);
+  background-image:
+    radial-gradient(1100px 760px at 14% 0%, rgba(255, 250, 238, 0.24) 0%, transparent 72%),
+    url("/textures/paper-light.webp");
+  background-repeat: no-repeat, repeat;
+  background-size: auto, 256px 256px;
   color: var(--ink);
   font-family: var(--font-sans);
   line-height: 1.65;
   overflow-x: hidden;
-}
-
-/* Subtle static rag-paper formation, fiber tooth & faint mineral specks.
-   Rendered once as a static layer (zero per-frame scroll cost). */
-body::before {
-  content: "";
-  position: absolute;
-  inset: 0;
-  pointer-events: none;
-  z-index: 999;
-  opacity: 0.34;
-  mix-blend-mode: multiply;
-  background-image:
-    radial-gradient(rgba(40, 32, 22, 0.16) 0.55px, transparent 0.7px),
-    radial-gradient(rgba(62, 50, 36, 0.11) 0.5px, transparent 0.65px),
-    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='240' height='240'%3E%3Cfilter id='p'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.82 0.62' numOctaves='3' seed='14' stitchTiles='stitch'/%3E%3CfeColorMatrix type='matrix' values='0 0 0 0 0.24  0 0 0 0 0.20  0 0 0 0 0.14  0 0 0 0.14 0'/%3E%3C/filter%3E%3Crect width='240' height='240' filter='url(%23p)'/%3E%3C/svg%3E");
-  background-size: 130px 130px, 211px 211px, 240px 240px;
-  background-position: 0 0, 47px 83px, 0 0;
-}
-
-/* Subtle warm directional light across the top of the sheet (top-left grazing light) */
-body::after {
-  content: "";
-  position: absolute;
-  inset: 0;
-  pointer-events: none;
-  z-index: 998;
-  background: radial-gradient(1100px 760px at 14% 0%, rgba(255, 250, 238, 0.24) 0%, transparent 72%);
 }
 
 a {
@@ -432,20 +409,31 @@ header.site-header nav a[aria-current="page"]::after {
   overflow: hidden;
 }
 
+canvas.ink-bg-canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  border-radius: inherit;
+  z-index: 0;
+  pointer-events: none;
+  display: block;
+}
+
 /* Before reveal when JS boot is active — zero FOUT / FOUC (pure rag paper!) */
 .press-boot .ink-bg,
 .press-boot .ink-text,
 .press-boot .ink-reveal,
 .press-boot .ink-plate .ink-stage img,
 .press-ready .ink-bg[data-ink-bg="pending"],
+.press-ready .ink-bg[data-ink-bg="bleeding"],
+.press-ready .ink-bg[data-ink-bg="evaporating"],
 .press-ready .ink-plate[data-ink-state="pending"] .ink-stage img,
 .press-ready .ink-text[data-ink-text="pending"],
 .press-ready .ink-reveal[data-ink-text="pending"] {
   opacity: 0;
 }
 
-.press-ready .ink-bg[data-ink-bg="bleeding"],
-.press-ready .ink-bg[data-ink-bg="evaporating"],
 .press-ready .ink-bg[data-ink-bg="done"],
 .press-ready .ink-text[data-ink-text="bleeding"],
 .press-ready .ink-reveal[data-ink-text="bleeding"],
@@ -544,23 +532,11 @@ main {
 }
 
 .pillars-band > .ink-bg {
-  background: var(--dark-stock);
+  background-color: var(--dark-stock);
+  background-image: url("/textures/paper-dark.webp");
+  background-size: 256px 256px;
   border: 1px solid rgba(237, 229, 212, 0.14);
   box-shadow: 0 12px 30px rgba(25, 22, 16, 0.14);
-}
-
-.pillars-band > .ink-bg::before,
-.plate-dark > .ink-bg::before,
-.rd-card > .ink-bg::before {
-  content: "";
-  position: absolute;
-  inset: 0;
-  pointer-events: none;
-  opacity: 0.24;
-  background-image:
-    radial-gradient(rgba(237, 229, 212, 0.22) 0.5px, transparent 0.7px),
-    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='220' height='220'%3E%3Cfilter id='d'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.78 0.58' numOctaves='3' seed='7' stitchTiles='stitch'/%3E%3CfeColorMatrix type='matrix' values='0 0 0 0 0.92  0 0 0 0 0.89  0 0 0 0 0.82  0 0 0 0.11 0'/%3E%3C/filter%3E%3Crect width='220' height='220' filter='url(%23d)'/%3E%3C/svg%3E");
-  background-size: 160px 160px, 220px 220px;
 }
 
 .pillars-grid {
@@ -660,7 +636,11 @@ main {
 }
 
 .plate-dark > .ink-bg {
-  background: linear-gradient(145deg, var(--dark-stock) 0%, var(--dark-stock-2) 55%, #161615 100%);
+  background-color: var(--dark-stock);
+  background-image:
+    url("/textures/paper-dark.webp"),
+    linear-gradient(145deg, var(--dark-stock) 0%, var(--dark-stock-2) 55%, #161615 100%);
+  background-size: 256px 256px, 100% 100%;
   border: 1px solid rgba(237, 229, 212, 0.14);
   box-shadow: 0 14px 36px rgba(25, 22, 16, 0.16);
 }
@@ -906,7 +886,9 @@ footer.site-footer {
 }
 
 .rd-card > .ink-bg {
-  background: var(--dark-stock);
+  background-color: var(--dark-stock);
+  background-image: url("/textures/paper-dark.webp");
+  background-size: 256px 256px;
   border: 1px solid rgba(237, 229, 212, 0.14);
   box-shadow: 0 10px 24px rgba(25, 22, 16, 0.12);
 }
