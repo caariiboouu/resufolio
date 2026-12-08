@@ -328,3 +328,40 @@ test("plate click re-inks that plate only", async () => {
   assert.deepEqual(page.exceptions, []);
   await page.close();
 });
+
+// ---- Performance (Task 4) ----
+
+const LOAF_OBSERVER = `
+  window.__loaf = [];
+  try {
+    new PerformanceObserver((list) => {
+      for (const e of list.getEntries()) window.__loaf.push({ start: e.startTime, dur: e.duration });
+    }).observe({ type: "long-animation-frame", buffered: true });
+  } catch (e) { window.__loaf = null; }
+`;
+
+test("intro and scripted scroll have no long animation frames", async () => {
+  const page = await browser.open("/", { preload: LOAF_OBSERVER });
+  await page.waitFor("window.__pressDebug && __pressDebug.ready", 8000);
+  const readyAt = await page.eval("performance.now()");
+  assert.ok(Array.isArray(await page.eval("window.__loaf")), "LoAF API unavailable");
+  await sleep(2500);
+  await settle(page);
+  await page.eval(`new Promise((done) => {
+    const max = document.documentElement.scrollHeight - innerHeight;
+    const t0 = performance.now();
+    (function step(now) {
+      const t = now - t0;
+      if (t < 2000) scrollTo({ top: max * (t / 2000), behavior: "instant" });
+      else if (t < 3200) scrollTo({ top: max * (1 - (t - 2000) / 1200), behavior: "instant" });
+      else return done();
+      requestAnimationFrame(step);
+    })(t0);
+  })`);
+  await settle(page);
+  const loaf = (await page.eval("window.__loaf")).filter((e) => e.start >= readyAt - 50);
+  const long = loaf.filter((e) => e.dur > 50);
+  assert.deepEqual(long, [], `long frames after ready: ${JSON.stringify(long.slice(0, 5))}`);
+  assert.deepEqual(page.exceptions, []);
+  await page.close();
+});
