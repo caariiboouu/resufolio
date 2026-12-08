@@ -1262,7 +1262,19 @@
     const body = document.body;
     let main = document.querySelector("main");
     let pendingPath = null;
+    let inflight = null; // the newest boosted request's XHR
     const leave = () => Promise.resolve(hooks.leave ? hooks.leave() : undefined);
+
+    // A fetch that never answers must still end: htmx:timeout falls back
+    // to a full page load below.
+    window.htmx.config.timeout = 8000;
+    // Every swap opens at the top, so the browser must not replay a saved
+    // scroll position onto the page that is lifting away.
+    if ("scrollRestoration" in history) history.scrollRestoration = "manual";
+
+    body.addEventListener("htmx:beforeRequest", (evt) => {
+      inflight = evt.detail.xhr;
+    });
 
     // A boosted page link: hold the request until the old page has lifted.
     body.addEventListener("htmx:confirm", (evt) => {
@@ -1281,6 +1293,10 @@
     // Back/Forward (no snapshot to restore): lift, then fetch the page.
     body.addEventListener("htmx:historyCacheMiss", (evt) => {
       evt.preventDefault();
+      // A request still in flight would land after this one and push its
+      // own URL over the page Back shows; drop it.
+      if (inflight && inflight.readyState !== 4) inflight.abort();
+      inflight = null;
       nav.busy = true;
       pendingPath = evt.detail.path;
       leave().then(() =>
@@ -1300,6 +1316,14 @@
       main = next;
       nav.swaps += 1;
       syncNavCurrent();
+      // Land at the top before the new page is measured, so it prints from
+      // the top down (htmx's own show:window:top waits for settle).
+      window.scrollTo({ top: 0, behavior: "instant" });
+      // Move focus to the new heading so screen readers announce the page,
+      // as a full load would.
+      const heading = next.querySelector("h1") || next;
+      if (!heading.hasAttribute("tabindex")) heading.setAttribute("tabindex", "-1");
+      heading.focus({ preventScroll: true });
       if (hooks.enter) hooks.enter(next);
     });
 

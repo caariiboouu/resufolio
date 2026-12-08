@@ -72,6 +72,11 @@ a:hover {
   color: var(--ink);
 }
 
+/* Headings take focus after a page swap only to be announced. */
+main [tabindex="-1"]:focus {
+  outline: none;
+}
+
 a:focus-visible,
 button:focus-visible {
   outline: 2px solid var(--teal-ink);

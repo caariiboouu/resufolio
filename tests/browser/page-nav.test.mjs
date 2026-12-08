@@ -313,3 +313,132 @@ test("the lift only ever removes ink", async () => {
   assert.deepEqual(rise.slice(0, 5), [], `${rise.length} items rose during the lift`);
   await page.close();
 });
+
+// ---- Final review fixes ----
+
+// Pauses boosted (HX-Request) fetches under `pattern`; `hold(p)` decides
+// what happens to each one. Everything else loads normally.
+async function holdHxRequests(page, pattern, hold) {
+  page.on("Fetch.requestPaused", (p) => {
+    const hx = Object.keys(p.request.headers).some((k) => k.toLowerCase() === "hx-request");
+    if (hx) hold(p);
+    else page.send("Fetch.continueRequest", { requestId: p.requestId }).catch(() => {});
+  });
+  await page.send("Fetch.enable", { patterns: [{ urlPattern: pattern, requestStage: "Request" }] });
+}
+
+test("a stalled fetch falls back to a full page load", async () => {
+  const page = await openReady("/");
+  await holdHxRequests(page, "*/projects/*", () => {}); // never answered
+  await click(page, 'header nav a[href="/projects/"]');
+  await page.waitFor(
+    `location.pathname === "/projects/" && document.readyState === "complete" && window.__pressDebug && __pressDebug.nav && __pressDebug.nav.swaps === 0 && __pressDebug.ready`,
+    15000
+  );
+  assert.equal(await page.eval("document.title"), "Projects — Joel Cuthriell");
+  await page.close();
+});
+
+test("back during a slow fetch shows the page in the address bar", async () => {
+  const page = await openReady("/");
+  await click(page, 'header nav a[href="/resume/"]');
+  await waitForSwap(page, "/resume/");
+  await page.waitFor("__pressDebug.idle", 8000);
+  await holdHxRequests(page, "*/projects/*", (p) =>
+    setTimeout(() => page.send("Fetch.continueRequest", { requestId: p.requestId }).catch(() => {}), 1500)
+  );
+  await page.eval(`window.__req = 0; document.body.addEventListener("htmx:beforeRequest", () => window.__req++)`);
+  await click(page, 'header nav a[href="/projects/"]');
+  await page.waitFor("window.__req >= 1", 4000); // lifted; request in flight
+  await sleep(150);
+  await page.eval("history.back()");
+  await sleep(3000); // past the held response
+  await page.waitFor("!__pressDebug.nav.busy", 8000);
+  const r = await page.eval(`({
+    path: location.pathname,
+    title: document.title,
+    home: Boolean(document.querySelector('main [data-cms-rich="home.hero.headline"]')),
+    current: Array.from(document.querySelectorAll('header nav a[aria-current="page"]')).map((a) => a.getAttribute("href")),
+  })`);
+  assert.deepEqual(r, { path: "/", title: "Joel Cuthriell — UI/UX Design & Engineering", home: true, current: ["/"] });
+  assert.deepEqual(page.exceptions, []);
+  await page.close();
+});
+
+// When each new ink element first leaves "pending", and the scroll then.
+const PRINT_TRACE = `window.__trace = [];
+  document.addEventListener("htmx:afterSwap", () => {
+    const t0 = performance.now();
+    new MutationObserver((muts) => {
+      for (const m of muts) {
+        const el = m.target;
+        if (el.__seen || el.getAttribute(m.attributeName) === "pending") continue;
+        el.__seen = true;
+        const r = el.getBoundingClientRect();
+        window.__trace.push({ t: performance.now() - t0, y: Math.round(scrollY), top: r.top + scrollY, onScreen: r.top < innerHeight && r.bottom > 0 });
+      }
+    }).observe(document.querySelector("main"), { subtree: true, attributes: true, attributeFilter: ["data-ink-text", "data-ink-bg", "data-ink-state"] });
+  }, true);`;
+
+test("from deep scroll the new page prints top-down from the top", async () => {
+  for (const [sel, to] of [['footer a[href="/resume/"]', "/resume/"], ['header nav a[href="/projects/"]', "/projects/"]]) {
+    const page = await openReady("/", { preload: PRINT_TRACE });
+    await page.eval("window.scrollTo({ top: document.documentElement.scrollHeight, behavior: 'instant' })");
+    await sleep(50);
+    await page.waitFor("__pressDebug.idle", 8000);
+    await click(page, sel);
+    await waitForSwap(page, to);
+    await sleep(50);
+    await page.waitFor("__pressDebug.idle", 8000);
+    const trace = await page.eval("window.__trace");
+    const top = trace.filter((e) => e.top < 900).sort((a, b) => a.top - b.top);
+    assert.ok(top.length >= 3, `${to}: expected on-screen items, saw ${top.length}`);
+    assert.deepEqual(top.filter((e) => e.y !== 0).map((e) => e.y), [], `${to}: printing began before the scroll to top`);
+    const span = top[top.length - 1].t - top[0].t;
+    assert.ok(span >= 150, `${to}: on-screen items should print in turn, all began within ${Math.round(span)}ms`);
+    await page.close();
+  }
+});
+
+test("back does not scroll the page being left", async () => {
+  const page = await openReady("/");
+  await page.eval("window.scrollTo({ top: 2000, behavior: 'instant' })");
+  await sleep(100);
+  await page.waitFor("__pressDebug.idle", 6000);
+  await click(page, 'footer a[href="/projects/"]');
+  await waitForSwap(page, "/projects/");
+  await page.waitFor("__pressDebug.idle", 8000);
+  await page.eval(`window.__ys = [];
+    (function loop() { requestAnimationFrame(() => {
+      if (document.querySelector('main [data-cms-rich="projects.header.title"]')) { window.__ys.push(Math.round(scrollY)); loop(); }
+    }); })();
+    history.back();`);
+  await waitForSwap(page, "/", 2);
+  const ys = await page.eval("window.__ys");
+  assert.ok(Math.max(...ys) <= 2, `the old page scrolled to ${Math.max(...ys)} while lifting`);
+  await page.close();
+});
+
+test("a swap moves focus to the new page heading", async () => {
+  for (const reduce of [false, true]) {
+    let page;
+    if (reduce) {
+      page = await browser.open("/");
+      await page.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "reduce" }] });
+      await page.send("Page.reload");
+      await sleep(300);
+      await page.waitFor(`document.readyState === "complete" && window.htmx && window.__pressDebug && __pressDebug.nav`, 8000);
+    } else {
+      page = await openReady("/");
+    }
+    await click(page, 'header nav a[href="/projects/"]');
+    await waitForSwap(page, "/projects/");
+    const r = await page.eval(`({
+      tag: document.activeElement.tagName,
+      inMain: document.querySelector("main").contains(document.activeElement),
+      y: Math.round(scrollY),
+    })`);
+    assert.deepEqual(r, { tag: "H1", inMain: true, y: 0 }, reduce ? "reduced motion" : "ink");
+    await page.close();
+  }
+});
