@@ -61,6 +61,21 @@ body {
   overflow-x: hidden;
 }
 
+hr,
+.ink-rule {
+  border: 0;
+  height: 1px;
+  background: var(--rule-strong);
+  margin: 2rem 0;
+}
+
+.plate-dark hr,
+.plate-dark .ink-rule,
+.pillars-band hr,
+.rd-card hr {
+  background: var(--rule-dark-strong);
+}
+
 a {
   color: var(--teal-ink);
   text-decoration-thickness: 1px;
@@ -87,7 +102,8 @@ button:focus-visible {
 .container {
   max-width: var(--container);
   margin: 0 auto;
-  padding: 0 1.75rem;
+  padding-left: 1.75rem;
+  padding-right: 1.75rem;
 }
 
 /* ==========================================================================
@@ -433,8 +449,9 @@ canvas.ink-bg-canvas {
   display: block;
 }
 
-/* Procedural WebGL viewport stages: bg sits behind <main>/<header> for card
-   stock; fg sits above for woodcut plates, mark, and paper-veiled type. */
+/* Procedural WebGL viewport stage: unveils live DOM blocks, woodcut plates,
+   mark, and typography through analytical simplex paper & stock veils so the
+   settled DOM never swaps or shifts on animation start/stop. */
 canvas.press-gl {
   position: fixed;
   inset: 0;
@@ -442,13 +459,6 @@ canvas.press-gl {
   height: 100%;
   display: block;
   pointer-events: none;
-}
-
-canvas.press-gl-bg {
-  z-index: 0;
-}
-
-canvas.press-gl-fg {
   z-index: 30;
 }
 
@@ -458,27 +468,65 @@ canvas.press-gl-fg {
 .press-boot .ink-reveal,
 .press-boot .ink-plate .ink-stage img,
 .press-boot .ink-mark img,
+.press-boot hr,
+.press-boot .ink-rule,
+.press-boot footer.site-footer::before,
+.press-boot .plate-open::before,
+.press-boot .page-header::after,
+.press-boot .resume-header::after,
 .press-ready .ink-bg[data-ink-bg="pending"],
-.press-ready .ink-bg[data-ink-gl="1"],
 .press-ready .ink-plate[data-ink-state="pending"] .ink-stage img,
 .press-ready .ink-mark[data-ink-state="pending"] img,
 .press-ready .ink-text[data-ink-text="pending"],
-.press-ready .ink-reveal[data-ink-text="pending"] {
+.press-ready .ink-reveal[data-ink-text="pending"],
+.press-ready hr[data-ink-rule="pending"],
+.press-ready .ink-rule[data-ink-rule="pending"],
+.press-ready footer.site-footer[data-ink-rule="pending"]::before,
+.press-ready .plate-open[data-ink-rule="pending"]::before,
+.press-ready .page-header[data-ink-rule="pending"]::after,
+.press-ready .resume-header[data-ink-rule="pending"]::after {
   opacity: 0;
 }
 
-/* Settled blocks and active veiled text stay opaque in the DOM; mid-ink WebGL
-   blocks hide via [data-ink-gl="1"] above while the shader draws them. */
-.press-ready .ink-bg[data-ink-bg="bleeding"]:not([data-ink-gl="1"]),
-.press-ready .ink-bg[data-ink-bg="evaporating"]:not([data-ink-gl="1"]),
+/* Live DOM elements stay opaque throughout bleeding, evaporating, and done so
+   handoff at vis = 1 changes zero pixels, shadows, borders, or image filters. */
+.press-ready .ink-bg[data-ink-bg="bleeding"],
+.press-ready .ink-bg[data-ink-bg="evaporating"],
 .press-ready .ink-bg[data-ink-bg="done"],
+.press-ready .ink-plate[data-ink-state="bleeding"] .ink-stage img,
+.press-ready .ink-plate[data-ink-state="evaporating"] .ink-stage img,
+.press-ready .ink-plate[data-ink-state="done"] .ink-stage img,
+.press-ready .ink-mark[data-ink-state="bleeding"] img,
+.press-ready .ink-mark[data-ink-state="evaporating"] img,
+.press-ready .ink-mark[data-ink-state="done"] img,
 .press-ready .ink-text[data-ink-text="bleeding"],
 .press-ready .ink-reveal[data-ink-text="bleeding"],
 .press-ready .ink-text[data-ink-text="evaporating"],
 .press-ready .ink-reveal[data-ink-text="evaporating"],
 .press-ready .ink-text[data-ink-text="done"],
-.press-ready .ink-reveal[data-ink-text="done"] {
+.press-ready .ink-reveal[data-ink-text="done"],
+.press-ready hr[data-ink-rule="done"],
+.press-ready .ink-rule[data-ink-rule="done"],
+.press-ready footer.site-footer[data-ink-rule="done"]::before,
+.press-ready .plate-open[data-ink-rule="done"]::before,
+.press-ready .page-header[data-ink-rule="done"]::after,
+.press-ready .resume-header[data-ink-rule="done"]::after {
   opacity: 1;
+}
+
+.press-ready hr[data-ink-rule="bleeding"],
+.press-ready hr[data-ink-rule="evaporating"],
+.press-ready .ink-rule[data-ink-rule="bleeding"],
+.press-ready .ink-rule[data-ink-rule="evaporating"],
+.press-ready footer.site-footer[data-ink-rule="bleeding"]::before,
+.press-ready footer.site-footer[data-ink-rule="evaporating"]::before,
+.press-ready .plate-open[data-ink-rule="bleeding"]::before,
+.press-ready .plate-open[data-ink-rule="evaporating"]::before,
+.press-ready .page-header[data-ink-rule="bleeding"]::after,
+.press-ready .page-header[data-ink-rule="evaporating"]::after,
+.press-ready .resume-header[data-ink-rule="bleeding"]::after,
+.press-ready .resume-header[data-ink-rule="evaporating"]::after {
+  opacity: var(--rule-ink-op, 1);
 }
 
 /* CSS fallback ink bleed when WebGL is unavailable */
@@ -503,9 +551,21 @@ canvas.press-gl-fg {
   .press-boot .ink-reveal,
   .press-boot .ink-plate .ink-stage img,
   .press-boot .ink-mark img,
+  .press-boot hr,
+  .press-boot .ink-rule,
+  .press-boot footer.site-footer::before,
+  .press-boot .plate-open::before,
+  .press-boot .page-header::after,
+  .press-boot .resume-header::after,
   .press-ready .ink-bg,
   .press-ready .ink-text,
   .press-ready .ink-reveal,
+  .press-ready hr,
+  .press-ready .ink-rule,
+  .press-ready footer.site-footer::before,
+  .press-ready .plate-open::before,
+  .press-ready .page-header::after,
+  .press-ready .resume-header::after,
   .press-ready .ink-plate[data-ink-state="pending"] .ink-stage img,
   .press-ready .ink-mark img,
   .press-ready .ink-plate[data-ink-state="css-pending"] .ink-stage img {
@@ -523,7 +583,7 @@ canvas.press-gl-fg {
 main {
   position: relative;
   z-index: 1;
-  padding-bottom: 4.5rem;
+  padding-bottom: 50vh;
 }
 
 .hero {
@@ -709,8 +769,19 @@ main {
 
 /* Open editorial paper spreads (hairline framed, unboxed feel) */
 .plate-open {
-  padding: 1.5rem 0;
-  border-top: 1px solid var(--rule);
+  position: relative;
+  padding: calc(1.5rem + 1px) 0 1.5rem;
+}
+
+.plate-open::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 0;
+  height: 1px;
+  background: var(--rule);
+  pointer-events: none;
 }
 
 .plate-open .spread-copy h2 {
@@ -764,9 +835,20 @@ main {
    ========================================================================== */
 
 footer.site-footer {
+  position: relative;
   margin-top: 4.5rem;
-  border-top: 2px solid var(--ink);
-  padding-top: 2.25rem;
+  padding-top: calc(2.25rem + 2px);
+}
+
+footer.site-footer::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 0;
+  height: 2px;
+  background: var(--ink);
+  pointer-events: none;
 }
 
 .footer-inner {
@@ -862,9 +944,20 @@ footer.site-footer {
    ========================================================================== */
 
 .page-header {
-  padding: 3.75rem 0 2.5rem;
-  border-bottom: 1px solid var(--rule);
+  position: relative;
+  padding: 3.75rem 0 calc(2.5rem + 1px);
   margin-bottom: 3rem;
+}
+
+.page-header::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 1px;
+  background: var(--rule);
+  pointer-events: none;
 }
 
 .page-header h1 {
@@ -1104,9 +1197,19 @@ footer.site-footer {
   grid-template-columns: minmax(0, 1fr) auto;
   align-items: start;
   gap: 1.25rem 1.75rem;
-  padding-bottom: 1.75rem;
+  padding-bottom: calc(1.75rem + 2px);
   margin-bottom: 2.25rem;
-  border-bottom: 2px solid var(--ink);
+}
+
+.resume-header::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 2px;
+  background: var(--ink);
+  pointer-events: none;
 }
 
 .resume-actions {
@@ -1319,7 +1422,8 @@ footer.site-footer {
 
 @media (max-width: 640px) {
   .container {
-    padding: 0 1.25rem;
+    padding-left: 1.25rem;
+    padding-right: 1.25rem;
   }
 
   header.site-header .bar {
@@ -1362,6 +1466,7 @@ footer.site-footer {
     background: #fff !important;
   }
 
+  main,
   .resume-wrap {
     padding: 0;
   }
@@ -1381,9 +1486,19 @@ footer.site-footer {
   .press-boot .ink-bg,
   .press-boot .ink-text,
   .press-boot .ink-reveal,
+  .press-boot hr,
+  .press-boot .ink-rule,
+  .press-boot .plate-open::before,
+  .press-boot .page-header::after,
+  .press-boot .resume-header::after,
   .press-ready .ink-bg,
   .press-ready .ink-text,
   .press-ready .ink-reveal,
+  .press-ready hr,
+  .press-ready .ink-rule,
+  .press-ready .plate-open::before,
+  .press-ready .page-header::after,
+  .press-ready .resume-header::after,
   .press-ready .ink-plate .ink-stage img {
     opacity: 1 !important;
     filter: none !important;

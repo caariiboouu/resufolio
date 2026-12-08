@@ -100,46 +100,90 @@ test("desktop block inks via the procedural WebGL stage without raster masks", a
   const info = await page.eval(`(() => {
     const el = document.querySelectorAll(".ink-bg")[${n}];
     const cs = getComputedStyle(el);
-    const bgStage = document.querySelector("canvas.press-gl-bg");
+    const glStage = document.querySelector("canvas.press-gl");
     return {
       filter: el.style.filter || "",
       mask: cs.maskImage || cs.webkitMaskImage || "",
       glAttr: el.getAttribute("data-ink-gl"),
       domOpacity: cs.opacity,
       bg: cs.backgroundImage,
-      stageVisible: bgStage ? getComputedStyle(bgStage).visibility : "missing",
-      stageW: bgStage ? bgStage.width : 0,
+      stageVisible: glStage ? getComputedStyle(glStage).visibility : "missing",
+      stageW: glStage ? glStage.width : 0,
       standInCanvas: document.querySelectorAll("canvas.ink-bg-canvas").length,
     };
   })()`);
-  assert.equal(info.glAttr, "1", "mid-ink block is rendered on the procedural WebGL stage");
-  assert.equal(info.stageVisible, "visible", "background WebGL stage is visible while mid-ink");
+  assert.equal(info.glAttr, "1", "mid-ink block is unveiled on the procedural WebGL stage");
+  assert.equal(info.stageVisible, "visible", "WebGL veil stage is visible while mid-ink");
   assert.ok(info.stageW >= 1280, `stage width ${info.stageW}`);
   assert.equal(info.mask, "none", "no low-res raster mask-image on blocks");
   assert.equal(info.filter, "", "no SVG filter chain on blocks");
   assert.equal(info.standInCanvas, 0, "no per-block 2D stand-in canvas");
-  assert.equal(info.domOpacity, "0", "DOM block waits hidden until handoff at vis 1");
+  assert.equal(info.domOpacity, "1", "live DOM block stays intact beneath the paper veil for zero handoff shift");
   assert.ok(info.bg && info.bg !== "none", `background missing: ${info.bg}`);
   assert.deepEqual(page.exceptions, []);
   await page.close();
 });
 
-test("procedural WebGL stages sleep hidden once all items settle", async () => {
+test("footer has 50vh bottom padding and animation stop shifts zero pixels", async () => {
+  for (const path of ["/", "/projects/", "/resume/"]) {
+    const p = await openReady(path);
+    const pad = await p.eval(`parseFloat(getComputedStyle(document.querySelector("main")).paddingBottom)`);
+    assert.equal(pad, VH * 0.5, `${path}: main padding-bottom should be 50vh`);
+    await p.close();
+  }
+
+  const page = await openReady("/");
+  const settled = (await page.send("Page.captureScreenshot", { format: "png" })).data;
+  await page.eval(`
+    window.__nearStop = false;
+    const _r = window.requestAnimationFrame.bind(window);
+    window.requestAnimationFrame = (cb) => {
+      if (window.__nearStop) return 0;
+      return _r((now) => {
+        cb(now);
+        const on = window.__pressDebug.snapshot().filter((i) => i.top < innerHeight && i.bottom > 0 && i.target === 1);
+        if (on.some((i) => i.hasRes) && on.every((i) => i.vis >= 0.993)) {
+          window.__nearStop = true;
+        }
+      });
+    };
+    document.querySelector("[data-reink-all]").click();
+  `);
+  await page.waitFor("window.__nearStop", 10000);
+  const preStop = (await page.send("Page.captureScreenshot", { format: "png" })).data;
+  const changed = await page.eval(`(async (b64A, b64B) => {
+    async function dec(b64) {
+      const bm = await createImageBitmap(await (await fetch("data:image/png;base64," + b64)).blob());
+      const c = new OffscreenCanvas(bm.width, bm.height);
+      const ctx = c.getContext("2d");
+      ctx.drawImage(bm, 0, 0);
+      return ctx.getImageData(0, 0, bm.width, bm.height).data;
+    }
+    const a = await dec(b64A), b = await dec(b64B);
+    let over2 = 0;
+    for (let i = 0; i < a.length; i += 4) {
+      if (Math.max(Math.abs(a[i] - b[i]), Math.abs(a[i+1] - b[i+1]), Math.abs(a[i+2] - b[i+2])) > 2) over2++;
+    }
+    return over2;
+  })(${JSON.stringify(settled)}, ${JSON.stringify(preStop)})`);
+  assert.equal(changed, 0, `expected 0 shifted pixels on animation stop, saw ${changed}`);
+  assert.deepEqual(page.exceptions, []);
+  await page.close();
+});
+
+test("procedural WebGL stages clear cleanly once all items settle", async () => {
   const page = await openReady("/projects/");
   const state = await page.eval(`(() => {
-    const bg = document.querySelector("canvas.press-gl-bg");
-    const fg = document.querySelector("canvas.press-gl-fg");
     const holding = __pressDebug.snapshot().filter((i) => i.hasRes).length;
+    const dirty = __pressDebug.stagesDirty();
     return {
       holding,
-      bgVis: bg ? getComputedStyle(bg).visibility : "missing",
-      fgVis: fg ? getComputedStyle(fg).visibility : "missing",
+      dirty,
       activeEls: document.querySelectorAll("[data-ink-gl]").length,
     };
   })()`);
   if (state.holding === 0) {
-    assert.equal(state.bgVis, "hidden");
-    assert.equal(state.fgVis, "hidden");
+    assert.deepEqual(state.dirty, { bg: false, fg: false });
   }
   assert.equal(state.activeEls, state.holding);
   assert.deepEqual(page.exceptions, []);
@@ -682,4 +726,116 @@ test("plate click evaporates the plate, then bleeds it back in", async () => {
   assert.equal((await snap(page))[p].vis, 1);
   assert.deepEqual(page.exceptions, []);
   await page.close();
+});
+
+test("plate click cycles through all three section illustrations during blank hold", async () => {
+  const page = await openReady("/");
+  const counts = await page.eval(
+    `__pressDebug.snapshot().filter((i) => i.kind === "plate").map((i) => i.variantCount)`
+  );
+  assert.deepEqual(counts, [3, 3, 3, 3, 3, 3], "all 6 homepage plates should have 3 illustrations");
+
+  const initialSrc = await page.eval(`document.querySelector(".ink-plate .ink-stage img").getAttribute("src")`);
+  assert.match(initialSrc, /plate-1-hero\.webp$/);
+
+  for (const [expectedVariant, suffix] of [
+    [1, /plate-1-hero-b\.webp$/],
+    [2, /plate-1-hero-c\.webp$/],
+    [0, /plate-1-hero\.webp$/],
+  ]) {
+    await page.eval(`(() => {
+      const plate = document.querySelector(".ink-plate");
+      const img = plate.querySelector(".ink-stage img");
+      const startSrc = img.getAttribute("src");
+      window.__swapCheck = { swappedDuringEvap: false, seq: [] };
+      (function loop() {
+        const s = plate.getAttribute("data-ink-state");
+        if (window.__swapCheck.seq[window.__swapCheck.seq.length - 1] !== s) window.__swapCheck.seq.push(s);
+        if (s === "evaporating" && img.getAttribute("src") !== startSrc) {
+          window.__swapCheck.swappedDuringEvap = true;
+        }
+        if (window.__swapCheck.seq.length < 5 || s !== "done") requestAnimationFrame(loop);
+      })();
+      plate.querySelector(".ink-stage").click();
+    })()`);
+    await sleep(2900);
+    await settle(page);
+    const res = await page.eval(`({
+      src: document.querySelector(".ink-plate .ink-stage img").getAttribute("src"),
+      variantAttr: document.querySelector(".ink-plate").getAttribute("data-plate-variant"),
+      check: window.__swapCheck,
+    })`);
+    assert.equal(res.check.swappedDuringEvap, false, "plate src must not swap before pending blank hold");
+    assert.deepEqual(res.check.seq, ["done", "evaporating", "pending", "bleeding", "done"]);
+    assert.equal(res.variantAttr, String(expectedVariant));
+    assert.match(res.src, suffix);
+  }
+  assert.deepEqual(page.exceptions, []);
+  await page.close();
+});
+
+test("intermittent plate swap automatically cycles an on-screen plate when idle", async () => {
+  const page = await openReady("/");
+  await page.eval(`__pressDebug.setSwapInterval(240)`);
+  await page.waitFor(
+    `document.querySelector(".ink-plate").getAttribute("data-plate-variant") === "1"`,
+    6000
+  );
+  await page.eval(`__pressDebug.setSwapInterval(10500)`);
+  await settle(page);
+  const after = await page.eval(`({
+    src: document.querySelector(".ink-plate .ink-stage img").getAttribute("src"),
+    state: document.querySelector(".ink-plate").getAttribute("data-ink-state"),
+    vis: __pressDebug.snapshot().find((i) => i.kind === "plate").vis,
+  })`);
+  assert.match(after.src, /plate-1-hero-b\.webp$/);
+  assert.equal(after.state, "done");
+  assert.equal(after.vis, 1);
+  assert.deepEqual(page.exceptions, []);
+  await page.close();
+});
+
+test("horizontal divider rules and hr elements animate with ink", async () => {
+  // 1. Off-screen footer & open-spread divider rules on / start pending (opacity 0), then ink on scroll
+  const home = await openReady("/");
+  const initialHome = await home.eval(`({
+    ruleCount: __pressDebug.snapshot().filter((i) => i.kind === "rule").length,
+    footerState: document.querySelector("footer.site-footer").getAttribute("data-ink-rule"),
+    footerRuleOp: getComputedStyle(document.querySelector("footer.site-footer"), "::before").opacity,
+  })`);
+  assert.equal(initialHome.ruleCount, 3, "home has 2 .plate-open rules + 1 footer rule");
+  assert.equal(initialHome.footerState, "pending");
+  assert.equal(initialHome.footerRuleOp, "0", "un-inked footer rule must be hidden");
+
+  await home.scrollTo(await maxScroll(home));
+  await settle(home);
+  const bottomHome = await home.eval(`({
+    footerState: document.querySelector("footer.site-footer").getAttribute("data-ink-rule"),
+    footerRuleOp: getComputedStyle(document.querySelector("footer.site-footer"), "::before").opacity,
+  })`);
+  assert.equal(bottomHome.footerState, "done");
+  assert.equal(bottomHome.footerRuleOp, "1");
+  assert.deepEqual(home.exceptions, []);
+  await home.close();
+
+  // 2. Projects .page-header rule, Resume .resume-header rule, and dynamic <hr> element all animate
+  const resume = await openReady("/resume/", {
+    preload: `document.addEventListener("DOMContentLoaded", () => {
+      const hr = document.createElement("hr");
+      hr.id = "test-hr";
+      document.querySelector(".resume-panel").insertBefore(hr, document.querySelector(".resume-panel section"));
+    });`,
+  });
+  const resRules = await resume.eval(`({
+    headerRule: document.querySelector(".resume-header").getAttribute("data-ink-rule"),
+    headerOp: getComputedStyle(document.querySelector(".resume-header"), "::after").opacity,
+    hrState: document.querySelector("#test-hr").getAttribute("data-ink-rule"),
+    hrOp: getComputedStyle(document.querySelector("#test-hr")).opacity,
+  })`);
+  assert.equal(resRules.headerRule, "done");
+  assert.equal(resRules.headerOp, "1");
+  assert.equal(resRules.hrState, "done");
+  assert.equal(resRules.hrOp, "1");
+  assert.deepEqual(resume.exceptions, []);
+  await resume.close();
 });
