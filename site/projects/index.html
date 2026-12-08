@@ -10,8 +10,20 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;500&family=Newsreader:ital,opsz,wght@0,6..72,500;1,6..72,400&display=block" rel="stylesheet" />
-  <link rel="stylesheet" href="/styles.css?v=7" />
+  <link rel="stylesheet" href="/styles.css?v=12" />
   <meta name="description" content="Selected UI/UX design, web architecture, native app, motion graphics, and systems engineering work by Joel Cuthriell." />
+  <link rel="canonical" href="https://cuthriell.com/projects/" />
+  <meta property="og:type" content="website" />
+  <meta property="og:site_name" content="Joel Cuthriell" />
+  <meta property="og:url" content="https://cuthriell.com/projects/" />
+  <meta property="og:title" content="Projects — Joel Cuthriell" />
+  <meta property="og:description" content="Selected UI/UX design, web architecture, native app, motion graphics, and systems engineering work by Joel Cuthriell." />
+  <meta property="og:image" content="https://cuthriell.com/og.jpg" />
+  <meta property="og:image:type" content="image/jpeg" />
+  <meta property="og:image:width" content="1200" />
+  <meta property="og:image:height" content="630" />
+  <meta property="og:image:alt" content="Joel Cuthriell wordmark. UI/UX design and engineering." />
+  <meta name="twitter:card" content="summary_large_image" />
 </head>
 <body>
   <header class="site-header">
@@ -21,8 +33,10 @@
         <p class="brand-name" data-cms="global.brandName">Joel Cuthriell</p>
         <p class="tagline" data-cms="global.tagline">UI/UX Design · Web &amp; Systems</p>
       </a>
-      <a class="avatar-link ink-text" href="/" aria-label="Joel Cuthriell home">
-        <img class="avatar" src="/jc.webp" alt="Joel Cuthriell" width="160" height="160" decoding="async" />
+      <a class="avatar-link" href="/" aria-label="Joel Cuthriell home">
+        <span class="ink-stage ink-mark" data-stock="dark">
+          <img class="avatar" src="/jc.webp?v=2" alt="Joel Cuthriell" width="480" height="480" decoding="async" />
+        </span>
       </a>
       <nav class="ink-text" aria-label="Primary">
         <ul>
@@ -102,6 +116,23 @@
     </div>
 
     <div class="projects-grid" data-cms-list="projects.demos">
+      <section class="project featured">
+        <div class="ink-bg" aria-hidden="true"></div>
+        <a class="project-still" href="https://www.morelaw.com/" target="_blank" rel="noopener noreferrer">
+          <img src="/illustrations/morelaw.webp" alt="MoreLaw homepage with lawyer search, case search, and recent verdicts" width="1280" height="720" />
+        </a>
+        <div class="ink-text">
+          <p class="project-meta">PHP · HTMX · MySQL · Stripe</p>
+          <h3><a href="https://www.morelaw.com/" target="_blank" rel="noopener noreferrer">MoreLaw</a></h3>
+          <p>
+            MoreLaw is a free national directory of lawyers, verdicts, and case reports, online since 1996. Since September 2025 the public site has been rebuilt in place on the PHP and MySQL system it already ran. Search across attorneys, experts, court reporters, news, and verdicts updates in place, and state, city, and case URLs sit on one path.
+          </p>
+          <p>
+            Listing pages, Stripe upgrades, and contact mail stayed in service through that work. Paid profiles no longer carry ads. Staff edit the wording from the admin, and directory search no longer walks the whole table.
+          </p>
+        </div>
+      </section>
+
       <section class="project featured">
         <div class="ink-bg" aria-hidden="true"></div>
         <video controls preload="metadata">
@@ -236,7 +267,7 @@
     </footer>
   </main>
 
-  <script src="/ink-math.js?v=7" defer></script>
-  <script src="/press.js?v=7" defer></script>
+  <script src="/ink-math.js?v=11" defer></script>
+  <script src="/press.js?v=12" defer></script>
 </body>
 </html>

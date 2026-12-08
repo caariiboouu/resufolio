@@ -129,12 +129,12 @@ class Page {
     return this.eval(`window.scrollTo({ top: ${y}, behavior: "instant" })`);
   }
 
-  resize(width, height) {
+  resize(width, height, deviceScaleFactor = 1, mobile = false) {
     return this.send("Emulation.setDeviceMetricsOverride", {
       width,
       height,
-      deviceScaleFactor: 1,
-      mobile: false,
+      deviceScaleFactor,
+      mobile,
     });
   }
 
@@ -180,7 +180,7 @@ export async function launchBrowser({ width = 1280, height = 900, args = [] } = 
   if (!port) throw new Error("Chrome did not start (no DevToolsActivePort)");
 
   // delayUrls: [{ match: "substring", ms }] holds matching requests for ms.
-  async function open(path, { preload, blockUrls, delayUrls } = {}) {
+  async function open(path, { preload, blockUrls, delayUrls, width: w, height: h, dpr, mobile } = {}) {
     const target = await (
       await fetch(`http://127.0.0.1:${port}/json/new?about:blank`, { method: "PUT" })
     ).json();
@@ -192,7 +192,7 @@ export async function launchBrowser({ width = 1280, height = 900, args = [] } = 
     const page = new Page(ws, target.id, port);
     await page.send("Page.enable");
     await page.send("Runtime.enable");
-    await page.resize(width, height);
+    await page.resize(w || width, h || height, dpr || 1, Boolean(mobile));
     if (preload) await page.send("Page.addScriptToEvaluateOnNewDocument", { source: preload });
     if (blockUrls) {
       await page.send("Network.enable");

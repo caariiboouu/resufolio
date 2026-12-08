@@ -19,7 +19,9 @@
     window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
   const docEl = document.documentElement;
-  if (reducedMotion) {
+  // Without the math (ink-math.js failed to load) nothing can ink, so the
+  // page shows as plain print rather than staying blank.
+  if (reducedMotion || !window.PressInkMath) {
     docEl.classList.remove("press-boot", "press-ready");
     return;
   }
@@ -82,8 +84,8 @@
 
     void main() {
       vec4 base = texture2D(uTex, vUv);
-      float n1 = valueNoise(vUv * 42.0 + uSeed);
-      float n2 = valueNoise(vUv * 112.0 + uSeed * 1.7) * 0.45;
+      float n1 = valueNoise(vUv * 15.0 + uSeed);
+      float n2 = valueNoise(vUv * 46.0 + uSeed * 1.7) * 0.45;
       float density = localDensity(vUv, 4.2);
       float edge = 0.065;
 
@@ -136,77 +138,6 @@
     }
   `;
 
-  // Lightweight 2-octave GPU FBM cloud-mask ink soak/evaporate for solid blocks
-  const BLOCK_FRAG_SRC = `
-    precision mediump float;
-    uniform vec2 uSize;
-    uniform vec2 uCssSize;
-    uniform float uRadius;
-    uniform float uProgress;
-    uniform float uSeed;
-    uniform vec3 uColorA;
-    uniform vec3 uColorB;
-    uniform vec3 uBorderCol;
-    uniform float uBorderAlpha;
-    varying vec2 vUv;
-
-    float hash21(vec2 p) {
-      p = fract(p * vec2(123.34, 456.21));
-      p += dot(p, p + 45.32);
-      return fract(p.x * p.y);
-    }
-
-    float vnoise(vec2 p) {
-      vec2 i = floor(p);
-      vec2 f = fract(p);
-      vec2 u = f * f * (3.0 - 2.0 * f);
-      return mix(
-        mix(hash21(i), hash21(i + vec2(1.0, 0.0)), u.x),
-        mix(hash21(i + vec2(0.0, 1.0)), hash21(i + vec2(1.0, 1.0)), u.x),
-        u.y
-      );
-    }
-
-    float sdRoundBox(vec2 p, vec2 b, float r) {
-      vec2 q = abs(p) - b + vec2(r);
-      return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - r;
-    }
-
-    void main() {
-      float q = clamp(uProgress, 0.0, 1.0);
-      if (q <= 0.002) { gl_FragColor = vec4(0.0); return; }
-
-      vec2 px = vUv * uCssSize;
-      vec2 center = px - uCssSize * 0.5;
-      vec2 nc = px * vec2(0.0145, 0.0185) + vec2(uSeed, uSeed * 0.63);
-      float n1 = vnoise(nc);
-      float n2 = vnoise(nc * 2.15 + vec2(7.1, 3.4));
-      float cloud = n1 * 0.68 + n2 * 0.32;
-
-      float inv = 1.0 - q;
-      float wobble = (cloud - 0.5) * 14.0 * inv;
-      float d = sdRoundBox(center, uCssSize * 0.5 - vec2(1.0), uRadius) + wobble;
-      float shape = 1.0 - smoothstep(-1.0, 1.0 + 3.0 * inv, d);
-      if (shape <= 0.002) { gl_FragColor = vec4(0.0); return; }
-
-      float thresh = mix(1.02, -0.12, q);
-      float feather = mix(0.22, 0.045, q);
-      float mask = smoothstep(thresh - feather, thresh + feather, cloud);
-
-      float alpha = shape * mask;
-      if (alpha <= 0.003) { gl_FragColor = vec4(0.0); return; }
-
-      vec3 col = mix(uColorA, uColorB, clamp(vUv.x * 0.55 + vUv.y * 0.45, 0.0, 1.0));
-      float wet = 4.0 * q * inv;
-      col *= (1.0 - 0.07 * wet);
-
-      float border = smoothstep(-2.0, -0.4, d) * shape * uBorderAlpha * smoothstep(0.45, 0.95, q);
-      col = mix(col, uBorderCol, border);
-
-      gl_FragColor = vec4(col * alpha, alpha);
-    }
-  `;
-
   let sharedGL = null;
   let glInitDone = false;
 
@@ -252,8 +183,7 @@
     }
 
     const plateProg = link(VERT_SRC, PLATE_FRAG_SRC);
-    const blockProg = link(VERT_SRC, BLOCK_FRAG_SRC);
-    if (!plateProg || !blockProg) return null;
+    if (!plateProg) return null;
 
     const buf = gl.createBuffer();
     gl.bindBuffer(gl.ARRAY_BUFFER, buf);
@@ -275,27 +205,12 @@
       uMode: gl.getUniformLocation(plateProg, "uMode"),
     };
 
-    const blockLoc = {
-      aPos: gl.getAttribLocation(blockProg, "aPos"),
-      uSize: gl.getUniformLocation(blockProg, "uSize"),
-      uCssSize: gl.getUniformLocation(blockProg, "uCssSize"),
-      uRadius: gl.getUniformLocation(blockProg, "uRadius"),
-      uProgress: gl.getUniformLocation(blockProg, "uProgress"),
-      uSeed: gl.getUniformLocation(blockProg, "uSeed"),
-      uColorA: gl.getUniformLocation(blockProg, "uColorA"),
-      uColorB: gl.getUniformLocation(blockProg, "uColorB"),
-      uBorderCol: gl.getUniformLocation(blockProg, "uBorderCol"),
-      uBorderAlpha: gl.getUniformLocation(blockProg, "uBorderAlpha"),
-    };
-
     sharedGL = {
       canvas,
       gl,
       buf,
       plateProg,
       plateLoc,
-      blockProg,
-      blockLoc,
       texCache: new WeakMap(),
     };
     return sharedGL;
@@ -327,45 +242,32 @@
   // InkItem = { el, kind: "plate" | "block" | "text", box (element measured),
   //   pinned, seed, vis, target, phase: "in" | "out", phaseOverride, intro, res, state,
   //   drawn: { vis, phase } }
-  // 0 < vis < 1 holds a display canvas (plates, blocks) or a pooled SVG filter
-  // (text); vis 0 and 1 release it and show nothing / the crisp element.
+  // 0 < vis < 1 holds a display canvas (desktop plates), a pooled SVG filter
+  // (desktop text), or a CSS mask frame on the live element (blocks, the
+  // logo, and everything on phones). vis 0 and 1 release it and show
+  // nothing / the crisp element.
 
   const M = window.PressInkMath;
   let items = [];
 
-  function getBlockPalette(bgEl) {
-    const parent = bgEl.parentElement;
-    if (parent && parent.matches(".plate-paper, .project, .resume-panel")) {
-      return {
-        colA: [0.949, 0.925, 0.878],
-        colB: [0.933, 0.906, 0.851],
-        border: [0.098, 0.098, 0.094],
-        borderAlpha: 0.24,
-        radius: 10,
-      };
-    }
-    if (parent && parent.matches("header.site-header")) {
-      return {
-        colA: [0.09, 0.09, 0.086],
-        colB: [0.102, 0.102, 0.098],
-        border: [0.929, 0.898, 0.831],
-        borderAlpha: 0.12,
-        radius: 0,
-      };
-    }
-    return {
-      colA: [0.102, 0.102, 0.098],
-      colB: [0.133, 0.133, 0.125],
-      border: [0.929, 0.898, 0.831],
-      borderAlpha: 0.14,
-      radius: 10,
-    };
-  }
-
   // The look being drawn: a running replay overrides the position-derived phase.
   const phaseOf = (item) => item.phaseOverride || item.phase;
   const clampInt = (v, lo, hi) => Math.max(lo, Math.min(hi, Math.round(v)));
-  const plateImg = (item) => item.el.querySelector(".ink-stage img");
+  const isPlate = (item) => item.kind === "plate" || item.kind === "mark";
+  const plateImg = (item) => item.box.querySelector("img");
+  // Phones. WebKit runs SVG filter chains on the CPU and WebGL readback
+  // stalls, so phone ink is the pre-rendered mask frames (section 3b), with
+  // opacity + blur only as a fallback if the frames could not be built.
+  function useCssInk() {
+    const narrow = window.innerWidth <= 640;
+    const coarse = window.matchMedia && window.matchMedia("(pointer: coarse)").matches;
+    return narrow || coarse;
+  }
+
+  // Blocks and the logo use mask frames everywhere; phones use them for all.
+  function usesMaskFrames(item) {
+    return Boolean(maskFrames) && (useCssInk() || item.kind === "block" || item.kind === "mark");
+  }
 
   // Writes the data-ink-* attribute the CSS keys off (and, for plates, the
   // image's opacity) only when it actually changes.
@@ -379,50 +281,89 @@
     } else {
       item.el.setAttribute("data-ink-state", state);
       const img = plateImg(item);
-      if (img) img.style.opacity = state === "done" ? "1" : "0";
+      // Plates hide the photo behind the WebGL blit. The logo stays visible
+      // and is masked in place, so its opacity is left to CSS / the phone fade.
+      if (img && item.kind !== "mark") img.style.opacity = state === "done" ? "1" : "0";
+      else if (img) img.style.opacity = "";
     }
   }
 
+  function cssInkEl(item) {
+    return isPlate(item) ? plateImg(item) : item.el;
+  }
+
+  function clearCssInk(item) {
+    const el = cssInkEl(item);
+    if (!el) return;
+    el.style.opacity = "";
+    el.style.filter = "";
+  }
+
+  function paintCssInk(item) {
+    const el = cssInkEl(item);
+    if (!el) return;
+    const ink = M.cssInk(item.vis);
+    el.style.opacity = ink.opacity.toFixed(3);
+    if (item.kind === "block" || item.kind === "mark" || ink.blur < 0.12) {
+      el.style.filter = item.kind === "mark" ? "contrast(1.03) saturate(0.92)" : "";
+      return;
+    }
+    el.style.filter = `blur(${ink.blur.toFixed(2)}px)`;
+  }
+
   function acquireInk(item) {
+    const phone = useCssInk();
+    if (usesMaskFrames(item)) {
+      const el = cssInkEl(item);
+      if (!el) return false;
+      // Masks live on the element itself, so paper, borders, and radii stay
+      // crisp. Each item starts at its own spot in the tile.
+      const sizes = MASK_TILE[item.kind];
+      const seed = Math.abs(item.seed);
+      const off = (size, mul) => `${-Math.round((seed * mul) % size)}px`;
+      setMaskStyle(
+        el,
+        "",
+        sizes.map((sz) => `${sz}px ${sz}px`).join(", "),
+        sizes.map((sz, i) => `${off(sz, 97 + 40 * i)} ${off(sz, 61 + 29 * i)}`).join(", ")
+      );
+      item.res = { phone, maskEl: el, frame: 0, layers: sizes.length };
+      return true;
+    }
+    if (phone) {
+      item.res = { phone, css: true };
+      return true;
+    }
+    // Desktop blocks and the logo only ink through mask frames; without them
+    // they snap (see applyInk).
+    if (item.kind === "block" || item.kind === "mark") return false;
     if (item.kind === "text") {
       const filter = acquireTextInkFilter();
       item.el.style.willChange = "filter";
       item.el.style.filter = `url(#${filter.id})`;
-      item.res = { filter, isDark: isOnDarkStock(item.el) };
+      item.res = { phone, filter, isDark: isOnDarkStock(item.el) };
       return true;
     }
 
     const ctx = getSharedGL();
     if (!ctx) return false;
     const rect = item.box.getBoundingClientRect();
-    let w, h, extra;
-    if (item.kind === "plate") {
-      const img = plateImg(item);
-      const tex = img && img.complete && img.naturalWidth > 0 && getPlateTexture(ctx, img);
-      if (!tex) return false;
-      const dpr = Math.min(window.devicePixelRatio || 1, 1.35);
-      w = clampInt((rect.width || 320) * dpr, 64, GL_SIZE);
-      h = clampInt((rect.height || 320) * dpr, 64, GL_SIZE);
-      extra = { tex, isDark: item.el.dataset.stock === "dark" ? 1 : 0 };
-    } else {
-      // Compact GPU buffer (<= 360x220): ~9x fewer fragments while soaking.
-      const cssW = Math.max(80, rect.width || 400);
-      const cssH = Math.max(48, rect.height || 160);
-      const scale = Math.min(0.4, 360 / cssW, 220 / cssH);
-      w = clampInt(cssW * scale, 64, GL_SIZE);
-      h = clampInt(cssH * scale, 36, GL_SIZE);
-      extra = { cssW, cssH, pal: getBlockPalette(item.el) };
-    }
+    const img = plateImg(item);
+    const tex = img && img.complete && img.naturalWidth > 0 && getPlateTexture(ctx, img);
+    if (!tex) return false;
+    const dpr = Math.min(window.devicePixelRatio || 1, 1.35);
+    const w = clampInt((rect.width || 320) * dpr, 64, GL_SIZE);
+    const h = clampInt((rect.height || 320) * dpr, 64, GL_SIZE);
+    const extra = { tex, isDark: item.el.dataset.stock === "dark" ? 1 : 0 };
 
     const canvas = document.createElement("canvas");
-    canvas.className = item.kind === "plate" ? "ink-canvas" : "ink-bg-canvas";
+    canvas.className = "ink-canvas";
     canvas.width = w;
     canvas.height = h;
     const ctx2d = canvas.getContext("2d");
     if (!ctx2d) return false;
-    if (item.kind === "plate") item.box.appendChild(canvas);
-    else item.box.insertBefore(canvas, item.el.nextSibling);
-    item.res = Object.assign({ ctx, canvas, ctx2d, w, h }, extra);
+    item.box.appendChild(canvas);
+    item.res = Object.assign({ phone, ctx, canvas, ctx2d, w, h }, extra);
     return true;
   }
 
@@ -430,7 +371,12 @@
     const res = item.res;
     if (!res) return;
     item.res = null;
-    if (item.kind === "text") {
+    if (res.maskEl) {
+      setMaskStyle(res.maskEl, "", "", "");
+      if (isPlate(item)) res.maskEl.style.opacity = "";
+    } else if (res.css) {
+      clearCssInk(item);
+    } else if (item.kind === "text") {
       item.el.style.filter = "";
       item.el.style.willChange = "";
       res.filter.release();
@@ -446,6 +392,23 @@
     const v = item.vis;
     const out = phaseOf(item) === "out";
 
+    if (res.maskEl) {
+      // Each layer carries part of the ink so their intersection shows v.
+      const k = M.maskFrame(M.layerCoverage(v, res.layers), MASK_K);
+      if (k !== res.frame) {
+        res.frame = k;
+        const layer = `url("${maskFrames[k]}")`;
+        setMaskStyle(res.maskEl, new Array(res.layers).fill(layer).join(", "));
+      }
+      // setState hides a plate's photo behind the WebGL blit; masked, it shows.
+      if (isPlate(item) && res.maskEl.style.opacity !== "1") res.maskEl.style.opacity = "1";
+      return;
+    }
+    if (res.css) {
+      paintCssInk(item);
+      return;
+    }
+
     if (item.kind === "text") {
       res.filter.update(out ? 1 - v : v, out ? "out" : "in", res.isDark);
       return;
@@ -459,34 +422,17 @@
     gl.clear(gl.COLOR_BUFFER_BIT);
     gl.bindBuffer(gl.ARRAY_BUFFER, buf);
 
-    if (item.kind === "plate") {
-      const { plateProg, plateLoc: L } = res.ctx;
-      gl.useProgram(plateProg);
-      gl.enableVertexAttribArray(L.aPos);
-      gl.vertexAttribPointer(L.aPos, 2, gl.FLOAT, false, 0, 0);
-      gl.activeTexture(gl.TEXTURE0);
-      gl.bindTexture(gl.TEXTURE_2D, res.tex);
-      gl.uniform2f(L.uTexel, 1 / res.w, 1 / res.h);
-      gl.uniform1f(L.uProgress, out ? 1 - v : v);
-      gl.uniform1f(L.uSeed, item.seed);
-      gl.uniform1f(L.uIsDark, res.isDark);
-      gl.uniform1f(L.uMode, out ? 1 : 0);
-    } else {
-      const { blockProg, blockLoc: L } = res.ctx;
-      const pal = res.pal;
-      gl.useProgram(blockProg);
-      gl.enableVertexAttribArray(L.aPos);
-      gl.vertexAttribPointer(L.aPos, 2, gl.FLOAT, false, 0, 0);
-      gl.uniform2f(L.uSize, res.w, res.h);
-      gl.uniform2f(L.uCssSize, res.cssW, res.cssH);
-      gl.uniform1f(L.uRadius, pal.radius);
-      gl.uniform1f(L.uProgress, v);
-      gl.uniform1f(L.uSeed, item.seed);
-      gl.uniform3fv(L.uColorA, pal.colA);
-      gl.uniform3fv(L.uColorB, pal.colB);
-      gl.uniform3fv(L.uBorderCol, pal.border);
-      gl.uniform1f(L.uBorderAlpha, pal.borderAlpha);
-    }
+    const { plateProg, plateLoc: L } = res.ctx;
+    gl.useProgram(plateProg);
+    gl.enableVertexAttribArray(L.aPos);
+    gl.vertexAttribPointer(L.aPos, 2, gl.FLOAT, false, 0, 0);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, res.tex);
+    gl.uniform2f(L.uTexel, 1 / res.w, 1 / res.h);
+    gl.uniform1f(L.uProgress, out ? 1 - v : v);
+    gl.uniform1f(L.uSeed, item.seed);
+    gl.uniform1f(L.uIsDark, res.isDark);
+    gl.uniform1f(L.uMode, out ? 1 : 0);
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
 
     res.ctx2d.clearRect(0, 0, res.w, res.h);
@@ -495,6 +441,8 @@
 
   function applyInk(item) {
     const v = item.vis;
+    // Crossing the phone breakpoint (resize, rotation) swaps renderers.
+    if (item.res && item.res.phone !== useCssInk()) releaseInk(item);
     if (v <= 0 || v >= 1) {
       // Release before setState so a plate's image appears in the same frame
       // its canvas leaves (no blank handoff).
@@ -525,6 +473,9 @@
   let sharedSvgDefs = null;
   let grainDataUri = null;
   const freeFilterPool = [];
+
+
+  const GRAIN_TILE_PX = 256;
 
   function buildPrebakedGrainUri() {
     if (grainDataUri) return grainDataUri;
@@ -611,8 +562,9 @@
 
     const feImg = document.createElementNS(SVG_NS, "feImage");
     feImg.setAttribute("href", uri);
-    feImg.setAttribute("width", "128");
-    feImg.setAttribute("height", "128");
+    // Drawn at twice its baked size: bigger grain, same bake cost.
+    feImg.setAttribute("width", String(GRAIN_TILE_PX));
+    feImg.setAttribute("height", String(GRAIN_TILE_PX));
     feImg.setAttribute("result", "tileSrc");
 
     const tile = document.createElementNS(SVG_NS, "feTile");
@@ -702,6 +654,90 @@
     };
   }
 
+  // =========================================================================
+  // 3b. PRE-RENDERED MASK FRAMES — blocks, the logo, and all ink on phones
+  // =========================================================================
+  // One tileable rank field (ink-math maskField) thresholded into MASK_K
+  // frames, built once behind the readiness gate. A step of ink swaps which
+  // cached, decoded image the element's CSS mask points at. That costs the
+  // same everywhere, unlike an SVG filter chain, which WebKit re-runs on the
+  // CPU for every attribute change (the phone stall-then-snap).
+
+  const MASK_N = 256;
+  const MASK_K = 24;
+  const MASK_SOFT = 0.04;
+  // CSS px for the two intersected mask layers per kind. Their sizes share
+  // no small common multiple, so blots never visibly repeat; the logo is
+  // small, so it gets a few blots of its own.
+  const MASK_TILE = {
+    block: [720, 530],
+    text: [560, 410],
+    plate: [560, 410],
+    mark: [150, 110],
+  };
+
+  let maskFrames = null; // blob URLs; index = frame (1..MASK_K-1), 0 unused
+  const maskImages = []; // keeps the decoded frames alive
+
+  function buildMaskFrames() {
+    const canvas = document.createElement("canvas");
+    canvas.width = MASK_N;
+    canvas.height = MASK_N;
+    const ctx = canvas.getContext("2d");
+    if (!ctx || !canvas.toBlob || !window.URL || !URL.createObjectURL) {
+      return Promise.resolve(null);
+    }
+    const field = M.maskField(MASK_N, 5);
+    const image = ctx.createImageData(MASK_N, MASK_N);
+    const px = image.data;
+    const urls = [null];
+    const encode = (k) => {
+      const q = k / MASK_K;
+      for (let i = 0; i < field.length; i++) {
+        px[i * 4 + 3] = Math.round(255 * M.maskAlpha(field[i], q, MASK_SOFT));
+      }
+      ctx.putImageData(image, 0, 0);
+      return new Promise((resolve) => canvas.toBlob(resolve, "image/png"));
+    };
+    const next = (k) =>
+      k >= MASK_K
+        ? Promise.resolve()
+        : encode(k).then((blob) => {
+            if (!blob) throw new Error("mask frame encode failed");
+            urls.push(URL.createObjectURL(blob));
+            return next(k + 1);
+          });
+    return next(1)
+      .then(() =>
+        Promise.all(
+          urls.slice(1).map((url) => {
+            const img = new Image();
+            img.src = url;
+            maskImages.push(img);
+            return img.decode ? img.decode() : Promise.resolve();
+          })
+        )
+      )
+      .then(() => urls, () => null);
+  }
+
+  function setMaskStyle(el, image, size, position) {
+    const s = el.style;
+    s.webkitMaskImage = image;
+    s.maskImage = image;
+    if (size === undefined) return;
+    s.webkitMaskSize = size;
+    s.maskSize = size;
+    s.webkitMaskRepeat = size ? "repeat" : "";
+    s.maskRepeat = size ? "repeat" : "";
+    // The first layer is cut to the second (intersection). Prefixed for
+    // older WebKit, then the standard syntax where it is supported.
+    s.webkitMaskComposite = size ? "source-in, source-over" : "";
+    s.maskComposite = size ? "intersect, add" : "";
+    s.webkitMaskPosition = position;
+    s.maskPosition = position;
+  }
+
   function isOnDarkStock(el) {
     return Boolean(
       el.closest(".plate-dark, .pillars-band, .rd-card, header.site-header")
@@ -734,7 +770,7 @@
   });
 
   // Load intro: per-kind durations (~1.5x the old timed animations).
-  const INTRO_MS = { text: 1400, block: 1300, plate: 1700 };
+  const INTRO_MS = { text: 1400, block: 1300, plate: 1700, mark: 1700 };
   // Plate click: evaporate from the current ink level, rest on blank paper,
   // then bleed back in with the intro duration.
   const DEINK_MS = 900;
@@ -744,7 +780,9 @@
   // image counts as settled), or after capMs so a slow asset never leaves the
   // page blank.
   function whenReady(capMs = 2500) {
-    const imgs = Array.from(document.querySelectorAll(".ink-plate .ink-stage img"));
+    const imgs = Array.from(
+      document.querySelectorAll(".ink-plate .ink-stage img, .ink-mark img")
+    );
     let platesDecoded = 0;
     let timedOut = false;
     const fonts = document.fonts && document.fonts.ready ? document.fonts.ready : Promise.resolve();
@@ -754,37 +792,38 @@
         () => {}
       )
     );
+    // Mask frames decode here, not in the first ink frame. If they miss the
+    // cap they still land later; until then phones fade and desktop blocks snap.
+    const masks = buildMaskFrames().then((urls) => { maskFrames = urls; });
     const cap = new Promise((resolve) =>
       setTimeout(() => { timedOut = true; resolve(); }, capMs)
     );
-    return Promise.race([Promise.all([fonts, ...plates]), cap]).then(() => ({
+    return Promise.race([Promise.all([fonts, masks, ...plates]), cap]).then(() => ({
       fontsLoaded: !document.fonts || document.fonts.status === "loaded",
       platesDecoded,
       platesTotal: imgs.length,
+      maskFrames: maskFrames ? maskFrames.length - 1 : 0,
       timedOut,
     }));
   }
 
   // Inks `list` in from blank, staggered in list order; scroll position still
-  // caps how far each one goes (see effectiveTarget).
+  // caps how far each one goes (see introVis).
+  function beginIntro(item, delay, from, outDur, hold) {
+    item.intro = { elapsed: 0, delay, from, outDur, hold, dur: INTRO_MS[item.kind] };
+  }
+
   function startIntro(list, staggerMs) {
-    const now = performance.now();
     list.forEach((item, i) => {
       item.vis = 0;
       applyInk(item);
-      item.intro = { start: now + i * staggerMs, from: 0, outDur: 0, hold: 0, dur: INTRO_MS[item.kind] };
+      beginIntro(item, i * staggerMs, 0, 0, 0);
     });
     wake();
   }
 
   function replayInk(item) {
-    item.intro = {
-      start: performance.now(),
-      from: item.vis,
-      outDur: DEINK_MS,
-      hold: BLANK_HOLD_MS,
-      dur: INTRO_MS[item.kind],
-    };
+    beginIntro(item, 0, item.vis, DEINK_MS, BLANK_HOLD_MS);
     wake();
   }
 
@@ -828,15 +867,47 @@
     }
   }
 
-  function effectiveTarget(item, now) {
+  function introLevel(item) {
     const intro = item.intro;
     if (!intro) return item.target;
-    const t = now - intro.start;
-    if (t < intro.outDur) {
-      return Math.min(item.target, intro.from * (1 - M.introClock(t, intro.outDur)));
-    }
-    if (t < intro.outDur + intro.hold) return 0;
-    return Math.min(item.target, M.introClock(t - intro.outDur - intro.hold, intro.dur));
+    return M.introVis(
+      intro.elapsed - intro.delay,
+      intro.from,
+      intro.outDur,
+      intro.hold,
+      intro.dur,
+      item.target
+    );
+  }
+
+  // Phones paint each SVG text filter on the CPU. Keep only a few of those
+  // alive; the rest wait and then play in full instead of sharing one long
+  // frame and snapping to crisp. Desktop stays uncapped, including retina.
+  function textFilterLimit() {
+    const narrow = window.innerWidth <= 640;
+    const coarse = window.matchMedia("(pointer: coarse)").matches;
+    return narrow || coarse ? 4 : 12;
+  }
+
+  function liveTextFilters() {
+    let n = 0;
+    for (const item of items) if (item.kind === "text" && item.res) n++;
+    return n;
+  }
+
+  function textNeedsSlot(item, dt) {
+    if (useCssInk()) return false;
+    if (item.kind !== "text" || item.res || !item.intro) return false;
+    const elapsed = M.advanceElapsed(item.intro.elapsed, dt);
+    const vis = M.introVis(
+      elapsed - item.intro.delay,
+      item.intro.from,
+      item.intro.outDur,
+      item.intro.hold,
+      item.intro.dur,
+      item.target
+    );
+    return vis > 0 && vis < 1;
   }
 
   let rafId = 0;
@@ -849,6 +920,36 @@
     rafId = requestAnimationFrame(tick);
   }
 
+  function stepItem(item, dt) {
+    let busy = false;
+    const waiting = textNeedsSlot(item, dt) && liveTextFilters() >= textFilterLimit();
+    if (item.intro) {
+      if (waiting) {
+        busy = true;
+      } else {
+        item.intro.elapsed = M.advanceElapsed(item.intro.elapsed, dt);
+        const t = item.intro.elapsed - item.intro.delay;
+        const total = item.intro.outDur + item.intro.hold + item.intro.dur;
+        if (t >= total) {
+          item.intro = null;
+          item.phaseOverride = null;
+        } else {
+          busy = true;
+          item.phaseOverride = t >= 0 && t < item.intro.outDur ? "out" : "in";
+        }
+      }
+    }
+    const eff = introLevel(item);
+    if (item.vis !== eff) {
+      item.vis = item.intro ? eff : M.smoothToward(item.vis, eff, dt);
+      applyInk(item);
+      if (item.vis !== eff) busy = true;
+    } else if (item.res && item.drawn.phase !== phaseOf(item)) {
+      applyInk(item);
+    }
+    return busy;
+  }
+
   function tick(now) {
     rafId = 0;
     if (measureQueued) {
@@ -858,28 +959,13 @@
     const dt = lastNow ? Math.min(64, now - lastNow) : 16.7;
     lastNow = now;
 
+    const holding = [];
+    const waiting = [];
+    for (const item of items) (item.res ? holding : waiting).push(item);
+
     let busy = false;
-    for (const item of items) {
-      const intro = item.intro;
-      if (intro) {
-        const t = now - intro.start;
-        if (t >= intro.outDur + intro.hold + intro.dur) {
-          item.intro = null;
-          item.phaseOverride = null;
-        } else {
-          busy = true;
-          item.phaseOverride = t < intro.outDur ? "out" : "in";
-        }
-      }
-      const eff = effectiveTarget(item, now);
-      if (item.vis !== eff) {
-        item.vis = item.intro ? eff : M.smoothToward(item.vis, eff, dt);
-        applyInk(item);
-        if (item.vis !== eff) busy = true;
-      } else if (item.res && item.drawn.phase !== phaseOf(item)) {
-        applyInk(item);
-      }
-    }
+    for (const item of holding) if (stepItem(item, dt)) busy = true;
+    for (const item of waiting) if (stepItem(item, dt)) busy = true;
 
     if (busy || measureQueued) {
       rafId = requestAnimationFrame(tick);
@@ -923,6 +1009,9 @@
         list.push(makeItem(el, "plate", stage, (i + 1) * 13.7 + 7.3));
       }
     });
+    document.querySelectorAll(".ink-mark").forEach((el) => {
+      if (el.querySelector("img")) list.push(makeItem(el, "mark", el, 4.2));
+    });
     document.querySelectorAll(".ink-text, .ink-reveal").forEach((el, i) => {
       list.push(makeItem(el, "text", el, i));
     });
@@ -930,13 +1019,13 @@
   }
 
   function startPress() {
-    const ctx = getSharedGL();
-    buildPrebakedGrainUri();
+    const lite = useCssInk();
+    const ctx = lite ? null : getSharedGL();
     items = buildItems();
     items.forEach((item) => {
       setState(item, "pending");
       // Upload decoded plate textures now so the first ink frame doesn't stall.
-      if (ctx && item.kind === "plate") {
+      if (ctx && isPlate(item)) {
         const img = plateImg(item);
         if (img && img.complete && img.naturalWidth > 0) getPlateTexture(ctx, img);
       }
@@ -965,6 +1054,7 @@
   }
 
   function boot() {
+    if (!useCssInk()) buildPrebakedGrainUri();
     whenReady().then((gate) => {
       dbg.gate = gate;
       requestAnimationFrame(startPress);

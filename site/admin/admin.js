@@ -336,7 +336,10 @@
         });
         return h("div", { class: "ed-item" }, [
           h("div", { class: "ed-item-bar" }, [
-            h("span", { class: "ed-item-label", text: `Demo ${idx + 1} · ${demo.video.split("/").pop()}` }),
+            h("span", {
+              class: "ed-item-label",
+              text: `Demo ${idx + 1} · ${(demo.image || demo.video || demo.title || "").split("/").pop()}`,
+            }),
             h("label", { class: "field-check" }, [chk, h("span", { text: "Full-width featured" })]),
           ]),
           h("div", { class: "ed-stack" }, [
@@ -345,7 +348,9 @@
               textField("Title", demo.title, (v) => (demo.title = v)),
             ]),
             areaField("Description", demo.body, (v) => (demo.body = v), 2),
-            textField("Video File Path", demo.video, (v) => (demo.video = v)),
+            textField("Link URL", demo.href || "", (v) => (demo.href = v)),
+            textField("Still Image Path", demo.image || "", (v) => (demo.image = v)),
+            textField("Video File Path", demo.video || "", (v) => (demo.video = v)),
           ]),
         ]);
       }),

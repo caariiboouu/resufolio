@@ -86,6 +86,89 @@ test("scroll back to top inks everything visible", async () => {
   await page.close();
 });
 
+test("desktop block ink masks the live div", async () => {
+  const page = await openReady();
+  const items = await snap(page);
+  const idx = items.findIndex((i) => i.kind === "block" && !i.pinned && i.top > 700);
+  assert.ok(idx >= 0, "need a block below 700px");
+  const n = items.slice(0, idx + 1).filter((i) => i.kind === "block").length - 1;
+  await page.scrollTo(items[idx].top - 810);
+  await settle(page);
+  const parked = (await snap(page))[idx];
+  assert.ok(parked.vis > 0.05 && parked.vis < 0.95, `vis ${parked.vis}`);
+  assert.equal(parked.hasRes, true);
+  const info = await page.eval(`(() => {
+    const el = document.querySelectorAll(".ink-bg")[${n}];
+    const cs = getComputedStyle(el);
+    return {
+      filter: el.style.filter || "",
+      mask: el.style.maskImage || el.style.webkitMaskImage || "",
+      maskSize: el.style.maskSize || el.style.webkitMaskSize || "",
+      opacity: cs.opacity,
+      bg: cs.backgroundImage,
+      canvas: document.querySelectorAll("canvas.ink-bg-canvas").length,
+    };
+  })()`);
+  assert.match(info.mask, /url\("?blob:/, "block should wear a mask frame");
+  assert.equal(info.filter, "", "no SVG filter chain on blocks");
+  assert.equal(info.maskSize, "720px 720px, 530px 530px", "block blots come from two unrelated tiles");
+  assert.equal(info.canvas, 0, "blocks must not blit a stand-in canvas");
+  assert.equal(info.opacity, "1");
+  assert.ok(info.bg && info.bg !== "none", `background missing: ${info.bg}`);
+  assert.deepEqual(page.exceptions, []);
+  await page.close();
+});
+
+const MARK_SAMPLER = `
+  window.__mark = { canvas: 0, filtered: 0, opacity: "" };
+  (function loop() {
+    requestAnimationFrame(() => {
+      const d = window.__pressDebug;
+      if (d && d.ready) {
+        const mark = d.snapshot().find((i) => i.kind === "mark");
+        const el = document.querySelector(".ink-mark");
+        const img = el && el.querySelector("img");
+        if (mark && img) {
+          if (el.querySelector("canvas")) window.__mark.canvas++;
+          const m = img.style.maskImage || img.style.webkitMaskImage || "";
+          if (mark.vis > 0.12 && mark.vis < 0.9 && m.includes("url(")) {
+            window.__mark.filtered++;
+            window.__mark.opacity = getComputedStyle(img).opacity;
+          }
+        }
+      }
+      if (!d || !d.idle || window.__mark.filtered === 0) loop();
+    });
+  })();
+`;
+
+test("desktop logo inks the live image", async () => {
+  const page = await browser.open("/", { preload: MARK_SAMPLER });
+  await page.waitFor("window.__pressDebug && __pressDebug.ready", 8000);
+  await page.waitFor("__pressDebug.idle", 8000);
+  const mark = await page.eval("window.__mark");
+  assert.equal(mark.canvas, 0, "logo must not blit a canvas");
+  assert.ok(mark.filtered > 0, `expected inked logo frames, saw ${mark.filtered}`);
+  assert.equal(mark.opacity, "1", "the live logo has to stay opaque under the ink");
+  const settled = await page.eval(`(() => {
+    const img = document.querySelector(".ink-mark img");
+    return {
+      filter: img.style.filter || "",
+      mask: img.style.maskImage || img.style.webkitMaskImage || "",
+      clip: img.style.clipPath || "",
+      canvas: document.querySelectorAll(".ink-mark canvas").length,
+      opacity: getComputedStyle(img).opacity,
+    };
+  })()`);
+  assert.equal(settled.filter, "");
+  assert.equal(settled.mask, "");
+  assert.equal(settled.clip, "");
+  assert.equal(settled.canvas, 0);
+  assert.equal(settled.opacity, "1");
+  assert.deepEqual(page.exceptions, []);
+  await page.close();
+});
+
 test("no leaked canvases or filters after a jump", async () => {
   const page = await openReady();
   await page.scrollTo(await maxScroll(page));
@@ -154,6 +237,27 @@ test("plate handoff has no blank frame", async () => {
   await page.close();
 });
 
+test("a missing ink-math.js leaves the page readable", async () => {
+  const page = await browser.open("/", { blockUrls: ["*ink-math.js*"] });
+  await page.waitFor("document.readyState === 'complete'", 8000);
+  await page.eval("new Promise(r => setTimeout(r, 400))");
+  const r = await page.eval(`(() => {
+    const op = (sel) => { const el = document.querySelector(sel); return el ? getComputedStyle(el).opacity : "missing"; };
+    return {
+      cls: document.documentElement.className,
+      text: op(".ink-text"),
+      block: op(".ink-bg"),
+      plate: op(".ink-plate .ink-stage img"),
+    };
+  })()`);
+  assert.doesNotMatch(r.cls, /press-(boot|ready)/, `ink classes left on: ${r.cls}`);
+  assert.equal(r.text, "1");
+  assert.equal(r.block, "1");
+  assert.equal(r.plate, "1");
+  assert.deepEqual(page.exceptions, []);
+  await page.close();
+});
+
 test("no-WebGL fallback shows content", async () => {
   const noGl = await launchBrowser({ width: 1280, height: VH, args: ["--disable-3d-apis"] });
   try {
@@ -175,7 +279,17 @@ test("no-WebGL fallback shows content", async () => {
           if (i.vis >= 0.5) { checked++; if (getComputedStyle(img).opacity !== "1") bad.push(["plate", i.vis]); }
         } else if (i.kind === "block") {
           const el = blocks[b++];
-          if (i.vis >= 0.5) { checked++; if (el.getAttribute("data-ink-bg") !== "done") bad.push(["block", i.vis]); }
+          if (i.vis >= 1) {
+            checked++;
+            if (el.getAttribute("data-ink-bg") !== "done") bad.push(["block", i.vis, el.getAttribute("data-ink-bg")]);
+          } else if (i.vis >= 0.5) {
+            checked++;
+            const state = el.getAttribute("data-ink-bg");
+            const op = getComputedStyle(el).opacity;
+            if ((state !== "bleeding" && state !== "evaporating") || op === "0") {
+              bad.push(["block", i.vis, state, op]);
+            }
+          }
         }
       }
       return { checked, bad };
@@ -367,6 +481,84 @@ test("intro and scripted scroll have no long animation frames", async () => {
 });
 
 // ---- Plate click: de-ink then re-ink, no tooltip ----
+
+const JUMP_SAMPLER = `
+  window.__jumps = [];
+  window.__svgFilters = 0;
+  window.__canvases = 0;
+  window.__midOpacity = 0;
+  window.__masked = 0;
+  window.__hiddenMasked = [];
+  (function loop() {
+    requestAnimationFrame(() => {
+      const d = window.__pressDebug;
+      if (d && d.ready) {
+        const snap = d.snapshot();
+        document.querySelectorAll(".ink-text, .ink-reveal, .ink-bg, .ink-mark img, .ink-plate img").forEach((el) => {
+          if ((el.style.filter || "").includes("url(")) window.__svgFilters++;
+          const o = parseFloat(el.style.opacity);
+          if (o > 0.08 && o < 0.92) window.__midOpacity++;
+          if ((el.style.maskImage || el.style.webkitMaskImage || "").includes("url(")) {
+            window.__masked++;
+            if (getComputedStyle(el).opacity === "0") window.__hiddenMasked.push(el.className || el.tagName);
+          }
+        });
+        const canvases = document.querySelectorAll("canvas.ink-canvas, canvas.ink-bg-canvas").length;
+        if (canvases > window.__canvases) window.__canvases = canvases;
+        if (window.__prev) {
+          snap.forEach((item, i) => {
+            const prev = window.__prev[i];
+            if (prev && item.vis - prev.vis > 0.2) {
+              window.__jumps.push({ kind: item.kind, from: prev.vis, to: item.vis });
+            }
+          });
+        }
+        window.__prev = snap;
+      }
+      if (!d || !d.idle || !window.__prev) loop();
+    });
+  })();
+`;
+
+test("phone intro inks without skipping ahead", async () => {
+  const page = await browser.open("/", {
+    width: 390,
+    height: 844,
+    dpr: 3,
+    mobile: true,
+    preload: JUMP_SAMPLER,
+  });
+  await page.waitFor("window.__pressDebug && __pressDebug.ready", 8000);
+  await page.waitFor("__pressDebug.idle", 12000);
+  const jumps = await page.eval("window.__jumps");
+  assert.deepEqual(jumps, [], `ink jumped: ${JSON.stringify(jumps.slice(0, 4))}`);
+  const phoneInk = await page.eval(`({
+    svg: window.__svgFilters,
+    canvases: window.__canvases,
+    mid: window.__midOpacity,
+    masked: window.__masked,
+    hidden: window.__hiddenMasked.slice(0, 4),
+    gate: window.__pressDebug.gate
+  })`);
+  assert.equal(phoneInk.svg, 0, "phone ink must not use SVG filters");
+  assert.equal(phoneInk.canvases, 0, "phone ink must not blit WebGL canvases");
+  assert.equal(phoneInk.gate.maskFrames, 23, "mask frames are built behind the gate");
+  assert.ok(phoneInk.masked > 8, `expected inked mask frames, saw ${phoneInk.masked}`);
+  assert.equal(phoneInk.mid, 0, "phone ink is a mask, not a fade");
+  assert.deepEqual(phoneInk.hidden, [], "a masked element must be visible");
+  const vh = 844;
+  const items = await snap(page);
+  assertAllInked(
+    items.filter((i) => i.pinned || (i.top >= 0.12 * vh && i.bottom <= 0.8 * vh)),
+    "phone clear zone"
+  );
+  const mark = items.find((i) => i.kind === "mark");
+  assert.ok(mark && mark.vis === 1, "wordmark should finish inked");
+  const logo = await page.eval(`document.querySelector(".avatar-link").getBoundingClientRect().width`);
+  assert.ok(logo > 56 && logo < 60, `phone logo width ${logo}`);
+  assert.deepEqual(page.exceptions, []);
+  await page.close();
+});
 
 test("plates have no tooltip", async () => {
   const page = await openReady();

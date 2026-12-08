@@ -120,38 +120,61 @@ export function renderRdCards(cards) {
     .join("");
 }
 
+function projectMedia(d) {
+  const image = String(d.image || "").trim();
+  if (image) {
+    const src = safeHref(image);
+    const alt = escapeHtml(d.imageAlt || d.title || "");
+    const img = `<img src="${src}" alt="${alt}" width="1280" height="720" />`;
+    const href = String(d.href || "").trim();
+    if (href) {
+      const external = /^https?:\/\//i.test(href);
+      const attrs = external ? ' target="_blank" rel="noopener noreferrer"' : "";
+      return `<a class="project-still" href="${safeHref(href)}"${attrs}>${img}</a>`;
+    }
+    return `<div class="project-still">${img}</div>`;
+  }
+  const video = String(d.video || "").trim();
+  if (!video) return "";
+  return `
+        <video controls preload="metadata">
+          <source src="${safeHref(video)}" type="video/mp4" />
+        </video>`;
+}
+
+function projectBody(body) {
+  return String(body ?? "")
+    .split(/\n\s*\n/)
+    .map((part) => part.trim())
+    .filter(Boolean)
+    .map((part) => `<p>${renderRichInline(part)}</p>`)
+    .join("\n          ");
+}
+
+function projectTitle(d) {
+  const title = escapeHtml(d.title);
+  const href = String(d.href || "").trim();
+  if (!href) return title;
+  const external = /^https?:\/\//i.test(href);
+  const attrs = external ? ' target="_blank" rel="noopener noreferrer"' : "";
+  return `<a href="${safeHref(href)}"${attrs}>${title}</a>`;
+}
+
 export function renderDemos(demos) {
   if (!Array.isArray(demos)) return "";
   return demos
-    .map((d) => {
-      const videoSrc = safeHref(d.video);
-      if (d.featured) {
-        return `
-      <section class="project featured">
+    .map(
+      (d) => `
+      <section class="project${d.featured ? " featured" : ""}">
         <div class="ink-bg" aria-hidden="true"></div>
-        <video controls preload="metadata">
-          <source src="${videoSrc}" type="video/mp4" />
-        </video>
+        ${projectMedia(d)}
         <div class="ink-text">
           <p class="project-meta">${escapeHtml(d.meta)}</p>
-          <h3>${escapeHtml(d.title)}</h3>
-          <p>${renderRichInline(d.body)}</p>
+          <h3>${projectTitle(d)}</h3>
+          ${projectBody(d.body)}
         </div>
-      </section>`;
-      }
-      return `
-      <section class="project">
-        <div class="ink-bg" aria-hidden="true"></div>
-        <video controls preload="metadata">
-          <source src="${videoSrc}" type="video/mp4" />
-        </video>
-        <div class="ink-text">
-          <p class="project-meta">${escapeHtml(d.meta)}</p>
-          <h3>${escapeHtml(d.title)}</h3>
-          <p>${renderRichInline(d.body)}</p>
-        </div>
-      </section>`;
-    })
+      </section>`
+    )
     .join("");
 }
 

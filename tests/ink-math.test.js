@@ -86,6 +86,117 @@ test("introClock is a clamped symmetric ease-in-out", () => {
   }
 });
 
+test("introVis plays evaporate, hold, then bleed, and ends on the target", () => {
+  assert.equal(M.introVis(-20, 0, 0, 0, 1400, 1), 0);
+  near(M.introVis(700, 0, 0, 0, 1400, 1), 0.5);
+  assert.equal(M.introVis(1400, 0, 0, 0, 1400, 1), 1);
+  assert.equal(M.introVis(4000, 0, 0, 0, 1400, 1), 1);
+  near(M.introVis(450, 1, 900, 150, 1400, 1), 0.5);
+  assert.equal(M.introVis(900, 1, 900, 150, 1400, 1), 0);
+  assert.equal(M.introVis(1000, 1, 900, 150, 1400, 1), 0);
+  assert.equal(M.introVis(900 + 150 + 1400, 1, 900, 150, 1400, 1), 1);
+});
+
+// ---- Mask-frame ink (blocks, logo, and everything on phones) ----
+
+test("maskFrame holds a real frame for every partial ink level", () => {
+  const K = 24;
+  assert.equal(M.maskFrame(0, K), 0);
+  assert.equal(M.maskFrame(1, K), K);
+  assert.equal(M.maskFrame(0.001, K), 1, "a sliver of ink still shows frame 1");
+  assert.equal(M.maskFrame(0.999, K), K - 1, "nearly done is still masked");
+  assert.equal(M.maskFrame(0.5, K), 12);
+  let prev = 0;
+  for (let i = 0; i <= 100; i++) {
+    const k = M.maskFrame(i / 100, K);
+    assert.ok(k >= prev && k <= K, "frames advance with ink");
+    prev = k;
+  }
+});
+
+test("maskAlpha coverage tracks the ink level across the whole range", () => {
+  const ranks = Array.from({ length: 2000 }, (_, i) => (i + 0.5) / 2000);
+  for (const q of [0.04, 0.25, 0.5, 0.75, 0.96]) {
+    const cover = ranks.reduce((s, r) => s + M.maskAlpha(r, q, 0.06), 0) / ranks.length;
+    near(cover, q, 0.01);
+  }
+  assert.equal(M.maskAlpha(0.2, 0.5, 0.06), 0, "low ranks stay paper at half ink");
+  assert.equal(M.maskAlpha(0.8, 0.5, 0.06), 1, "high ranks are solid at half ink");
+  assert.ok(M.maskAlpha(0.5, 0.5, 0.06) > 0 && M.maskAlpha(0.5, 0.5, 0.06) < 1, "soft edge");
+});
+
+test("layerCoverage splits ink so intersected independent layers multiply to it", () => {
+  for (const layers of [1, 2, 3]) {
+    for (const q of [0, 0.1, 0.5, 0.9, 1]) {
+      const p = M.layerCoverage(q, layers);
+      assert.ok(p >= q - 1e-12 && p <= 1, "each layer shows at least the total");
+      near(Math.pow(p, layers), q, 1e-9);
+    }
+  }
+  assert.equal(M.layerCoverage(0.5, 1), 0.5);
+});
+
+test("maskField is a uniform, deterministic rank field", () => {
+  const N = 64;
+  const a = M.maskField(N, 7);
+  assert.equal(a.length, N * N);
+  assert.deepEqual(Array.from(a), Array.from(M.maskField(N, 7)), "same seed, same field");
+  assert.notDeepEqual(Array.from(a), Array.from(M.maskField(N, 8)), "seed changes the field");
+  const deciles = new Array(10).fill(0);
+  for (const r of a) {
+    assert.ok(r >= 0 && r <= 1);
+    deciles[Math.min(9, Math.floor(r * 10))]++;
+  }
+  for (const d of deciles) near(d / a.length, 0.1, 0.01);
+});
+
+test("maskField tiles without a seam and has large features", () => {
+  const N = 96;
+  const f = M.maskField(N, 3);
+  const at = (x, y) => f[((y + N) % N) * N + ((x + N) % N)];
+  // Mean step between neighbours: across the wrap vs everywhere inside.
+  let seam = 0;
+  let cut = 0;
+  let inner = 0;
+  for (let y = 0; y < N; y++) {
+    seam += Math.abs(at(N - 1, y) - at(0, y)) + Math.abs(at(y, N - 1) - at(y, 0));
+    cut += Math.abs(at(N - 1, y) - at(N / 3, y)) + Math.abs(at(y, N - 1) - at(y, N / 3));
+    for (let x = 0; x < N - 1; x++) {
+      inner += Math.abs(at(x, y) - at(x + 1, y)) + Math.abs(at(y, x) - at(y, x + 1));
+    }
+  }
+  const step = inner / (2 * N * (N - 1));
+  const seamStep = seam / (2 * N);
+  assert.ok(cut / (2 * N) > step * 3, "control: a real cut must stand out");
+  assert.ok(seamStep < step * 1.6, `wrap step ${seamStep.toFixed(3)} vs inner ${step.toFixed(3)}`);
+  // Large features: texels 1/32 of a tile apart are still strongly related.
+  // Uncorrelated (white-noise) ranks would average |Δ| ≈ 0.33.
+  let d1 = 0;
+  for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) d1 += Math.abs(at(x, y) - at(x + 3, y));
+  assert.ok(d1 / (N * N) < 0.16, `field too fine: mean |Δ3| ${(d1 / (N * N)).toFixed(3)}`);
+});
+
+test("cssInk stays visible through the bleed and is already sharp near the end", () => {
+  assert.equal(M.cssInk(0).opacity, 0);
+  assert.ok(M.cssInk(0).blur > 2);
+  assert.equal(M.cssInk(1).opacity, 1);
+  assert.equal(M.cssInk(1).blur, 0);
+  const mid = M.cssInk(0.5);
+  assert.equal(mid.opacity, 0.5);
+  assert.ok(mid.blur > 0.4 && mid.blur < 1);
+  assert.ok(M.cssInk(0.85).blur < 0.1);
+});
+
+test("a stalled frame cannot skip the rest of an intro", () => {
+  assert.equal(M.advanceElapsed(200, 0), 200);
+  assert.equal(M.advanceElapsed(200, 16), 216);
+  const stepped = M.advanceElapsed(200, 800);
+  assert.equal(stepped, 200 + M.INTRO_MAX_STEP_MS);
+  const before = M.introVis(200, 0, 0, 0, 1400, 1);
+  const after = M.introVis(stepped, 0, 0, 0, 1400, 1);
+  assert.ok(after > before && after < 0.25, `vis jumped to ${after}`);
+});
+
 test("shapeBand contract: 0→0, 1→1, bounded, non-decreasing", () => {
   assert.equal(S(0), 0);
   assert.equal(S(1), 1);

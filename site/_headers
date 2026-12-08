@@ -13,6 +13,9 @@
 /press.js
   Cache-Control: public, max-age=0, must-revalidate
 
+/ink-math.js
+  Cache-Control: public, max-age=0, must-revalidate
+
 /illustrations/*
   Cache-Control: public, max-age=31536000, immutable
 
@@ -21,6 +24,9 @@
 
 /jc.webp
   Cache-Control: public, max-age=31536000, immutable
+
+/og.jpg
+  Cache-Control: public, max-age=86400
 
 /videos/*
   Cache-Control: public, max-age=31536000, immutable

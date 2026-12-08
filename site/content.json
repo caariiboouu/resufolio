@@ -145,6 +145,15 @@
     "demosSpan": "Interactive Archive",
     "demos": [
       {
+        "image": "/illustrations/morelaw.webp",
+        "imageAlt": "MoreLaw homepage with lawyer search, case search, and recent verdicts",
+        "href": "https://www.morelaw.com/",
+        "featured": true,
+        "meta": "PHP · HTMX · MySQL · Stripe",
+        "title": "MoreLaw",
+        "body": "MoreLaw is a free national directory of lawyers, verdicts, and case reports, online since 1996. Since September 2025 the public site has been rebuilt in place on the PHP and MySQL system it already ran. Search across attorneys, experts, court reporters, news, and verdicts updates in place, and state, city, and case URLs sit on one path.\n\nListing pages, Stripe upgrades, and contact mail stayed in service through that work. Paid profiles no longer carry ads. Staff edit the wording from the admin, and directory search no longer walks the whole table."
+      },
+      {
         "video": "/videos/Introducing the CommunityCare Connect Mobile App.mp4",
         "featured": true,
         "meta": "Motion Graphics · Adobe Premiere",
