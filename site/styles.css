@@ -433,6 +433,25 @@ canvas.ink-bg-canvas {
   display: block;
 }
 
+/* Procedural WebGL viewport stages: bg sits behind <main>/<header> for card
+   stock; fg sits above for woodcut plates, mark, and paper-veiled type. */
+canvas.press-gl {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+  pointer-events: none;
+}
+
+canvas.press-gl-bg {
+  z-index: 0;
+}
+
+canvas.press-gl-fg {
+  z-index: 30;
+}
+
 /* Before reveal when JS boot is active — zero FOUT / FOUC (pure rag paper!) */
 .press-boot .ink-bg,
 .press-boot .ink-text,
@@ -440,6 +459,7 @@ canvas.ink-bg-canvas {
 .press-boot .ink-plate .ink-stage img,
 .press-boot .ink-mark img,
 .press-ready .ink-bg[data-ink-bg="pending"],
+.press-ready .ink-bg[data-ink-gl="1"],
 .press-ready .ink-plate[data-ink-state="pending"] .ink-stage img,
 .press-ready .ink-mark[data-ink-state="pending"] img,
 .press-ready .ink-text[data-ink-text="pending"],
@@ -447,10 +467,10 @@ canvas.ink-bg-canvas {
   opacity: 0;
 }
 
-/* Bleeding blocks stay opaque: an alpha mask on the live div keeps the
-   paper, border, and hairline sharp. Pending stays hidden above. */
-.press-ready .ink-bg[data-ink-bg="bleeding"],
-.press-ready .ink-bg[data-ink-bg="evaporating"],
+/* Settled blocks and active veiled text stay opaque in the DOM; mid-ink WebGL
+   blocks hide via [data-ink-gl="1"] above while the shader draws them. */
+.press-ready .ink-bg[data-ink-bg="bleeding"]:not([data-ink-gl="1"]),
+.press-ready .ink-bg[data-ink-bg="evaporating"]:not([data-ink-gl="1"]),
 .press-ready .ink-bg[data-ink-bg="done"],
 .press-ready .ink-text[data-ink-text="bleeding"],
 .press-ready .ink-reveal[data-ink-text="bleeding"],
@@ -501,6 +521,8 @@ canvas.ink-bg-canvas {
    ========================================================================== */
 
 main {
+  position: relative;
+  z-index: 1;
   padding-bottom: 4.5rem;
 }
 
@@ -1327,6 +1349,7 @@ footer.site-footer {
 }
 
 @media print {
+  canvas.press-gl,
   body::before,
   body::after,
   header.site-header,

@@ -86,7 +86,7 @@ test("scroll back to top inks everything visible", async () => {
   await page.close();
 });
 
-test("desktop block ink masks the live div", async () => {
+test("desktop block inks via the procedural WebGL stage without raster masks", async () => {
   const page = await openReady();
   const items = await snap(page);
   const idx = items.findIndex((i) => i.kind === "block" && !i.pinned && i.top > 700);
@@ -100,133 +100,110 @@ test("desktop block ink masks the live div", async () => {
   const info = await page.eval(`(() => {
     const el = document.querySelectorAll(".ink-bg")[${n}];
     const cs = getComputedStyle(el);
-    const rect = el.getBoundingClientRect();
+    const bgStage = document.querySelector("canvas.press-gl-bg");
     return {
-      w: rect.width,
-      h: rect.height,
       filter: el.style.filter || "",
-      masked: el.classList.contains("ink-masked"),
       mask: cs.maskImage || cs.webkitMaskImage || "",
-      repeat: cs.maskRepeat || cs.webkitMaskRepeat || "",
-      sizes: (el.style.maskSize || el.style.webkitMaskSize || "").split(", "),
-      pos: (el.style.maskPosition || el.style.webkitMaskPosition || "").split(", "),
-      cuts: (cs.maskComposite || "").split(", ").filter((c) => c === "intersect").length,
-      opacity: cs.opacity,
+      glAttr: el.getAttribute("data-ink-gl"),
+      domOpacity: cs.opacity,
       bg: cs.backgroundImage,
-      canvas: document.querySelectorAll("canvas.ink-bg-canvas").length,
+      stageVisible: bgStage ? getComputedStyle(bgStage).visibility : "missing",
+      stageW: bgStage ? bgStage.width : 0,
+      standInCanvas: document.querySelectorAll("canvas.ink-bg-canvas").length,
     };
   })()`);
-  assert.equal(info.masked, true, "block should wear the dual-field mask atlas");
-  assert.match(info.mask, /url\("?blob:/, "the mask uses the single blob: atlas");
-  assert.equal(info.mask.split(", ").length, 2, "only two mask layers on an element");
-  assert.equal(info.repeat, "no-repeat, no-repeat", "mask must never tile as a repeated raster");
+  assert.equal(info.glAttr, "1", "mid-ink block is rendered on the procedural WebGL stage");
+  assert.equal(info.stageVisible, "visible", "background WebGL stage is visible while mid-ink");
+  assert.ok(info.stageW >= 1280, `stage width ${info.stageW}`);
+  assert.equal(info.mask, "none", "no low-res raster mask-image on blocks");
   assert.equal(info.filter, "", "no SVG filter chain on blocks");
-  assert.equal(info.sizes.length, 2);
-  for (const s of info.sizes) {
-    const [aw, ah] = s.split(" ").map((v) => parseFloat(v));
-    assert.equal(aw, ah, "square cells prevent directional blot stretching");
-    const innerW = (aw / 8) * (256 / 264);
-    const innerH = (ah / 8) * (256 / 264);
-    assert.ok(innerW > info.w && innerH > info.h, `sheet ${innerW}x${innerH} must cover ${info.w}x${info.h}`);
-  }
-  assert.equal(info.pos.length, 2);
-  assert.equal(info.cuts, 1, "the two fields intersect");
-  assert.equal(info.canvas, 0, "blocks must not blit a stand-in canvas");
-  assert.equal(info.opacity, "1");
+  assert.equal(info.standInCanvas, 0, "no per-block 2D stand-in canvas");
+  assert.equal(info.domOpacity, "0", "DOM block waits hidden until handoff at vis 1");
   assert.ok(info.bg && info.bg !== "none", `background missing: ${info.bg}`);
   assert.deepEqual(page.exceptions, []);
   await page.close();
 });
 
-test("sibling blocks get distinct non-repeating mask crops", async () => {
-  const page = await browser.open("/projects/", {
-    preload: `
-      window.__cardMasks = null;
-      (function check() {
-        requestAnimationFrame(() => {
-          const cards = Array.from(document.querySelectorAll(".rd-card > .ink-bg.ink-masked"));
-          if (cards.length >= 2 && !window.__cardMasks) {
-            window.__cardMasks = cards.map((el) => ({
-              repeat: getComputedStyle(el).maskRepeat || getComputedStyle(el).webkitMaskRepeat,
-              pos: el.style.maskPosition || el.style.webkitMaskPosition,
-            }));
-          }
-          if (!window.__cardMasks) check();
-        });
-      })();
-    `,
-  });
-  await page.waitFor("window.__cardMasks", 8000);
-  const masks = await page.eval("window.__cardMasks");
-  assert.ok(masks.length >= 2);
-  for (const m of masks) assert.equal(m.repeat, "no-repeat, no-repeat");
-  const distinct = new Set(masks.map((m) => m.pos));
-  assert.equal(distinct.size, masks.length, "sibling cards should not share identical mask positions");
-  await settle(page);
+test("procedural WebGL stages sleep hidden once all items settle", async () => {
+  const page = await openReady("/projects/");
+  const state = await page.eval(`(() => {
+    const bg = document.querySelector("canvas.press-gl-bg");
+    const fg = document.querySelector("canvas.press-gl-fg");
+    const holding = __pressDebug.snapshot().filter((i) => i.hasRes).length;
+    return {
+      holding,
+      bgVis: bg ? getComputedStyle(bg).visibility : "missing",
+      fgVis: fg ? getComputedStyle(fg).visibility : "missing",
+      activeEls: document.querySelectorAll("[data-ink-gl]").length,
+    };
+  })()`);
+  if (state.holding === 0) {
+    assert.equal(state.bgVis, "hidden");
+    assert.equal(state.fgVis, "hidden");
+  }
+  assert.equal(state.activeEls, state.holding);
   assert.deepEqual(page.exceptions, []);
   await page.close();
 });
 
 const MARK_SAMPLER = `
-  window.__mark = { canvas: 0, filtered: 0, opacity: "" };
+  window.__mark = { canvas: 0, glFrames: 0, stageVisible: false };
   (function loop() {
     requestAnimationFrame(() => {
       const d = window.__pressDebug;
       if (d && d.ready) {
         const mark = d.snapshot().find((i) => i.kind === "mark");
         const el = document.querySelector(".ink-mark");
-        const img = el && el.querySelector("img");
-        if (mark && img) {
+        const fg = document.querySelector("canvas.press-gl-fg");
+        if (mark && el) {
           if (el.querySelector("canvas")) window.__mark.canvas++;
-          if (mark.vis > 0.12 && mark.vis < 0.9 && img.classList.contains("ink-masked")) {
-            window.__mark.filtered++;
-            window.__mark.opacity = getComputedStyle(img).opacity;
+          if (mark.vis > 0.12 && mark.vis < 0.9 && el.getAttribute("data-ink-gl") === "1") {
+            window.__mark.glFrames++;
+            if (fg && getComputedStyle(fg).visibility === "visible") window.__mark.stageVisible = true;
           }
         }
       }
-      if (!d || !d.idle || window.__mark.filtered === 0) loop();
+      if (!d || !d.idle || window.__mark.glFrames === 0) loop();
     });
   })();
 `;
 
-test("desktop logo inks the live image", async () => {
+test("desktop logo inks via procedural WebGL then hands off to crisp live image", async () => {
   const page = await browser.open("/", { preload: MARK_SAMPLER });
   await page.waitFor("window.__pressDebug && __pressDebug.ready", 8000);
   await page.waitFor("__pressDebug.idle", 8000);
   const mark = await page.eval("window.__mark");
-  assert.equal(mark.canvas, 0, "logo must not blit a canvas");
-  assert.ok(mark.filtered > 0, `expected inked logo frames, saw ${mark.filtered}`);
-  assert.equal(mark.opacity, "1", "the live logo has to stay opaque under the ink");
+  assert.equal(mark.canvas, 0, "logo must not blit a per-element 2D canvas");
+  assert.ok(mark.glFrames > 0, `expected procedural GL logo frames, saw ${mark.glFrames}`);
+  assert.equal(mark.stageVisible, true, "foreground GL stage renders the mid-ink mark");
   const settled = await page.eval(`(() => {
-    const img = document.querySelector(".ink-mark img");
+    const el = document.querySelector(".ink-mark");
+    const img = el.querySelector("img");
     return {
       filter: img.style.filter || "",
-      mask: img.classList.contains("ink-masked") ? "ink-masked" : img.style.maskSize || "",
-      clip: img.style.clipPath || "",
+      mask: getComputedStyle(img).maskImage || "",
+      glAttr: el.getAttribute("data-ink-gl"),
       canvas: document.querySelectorAll(".ink-mark canvas").length,
       opacity: getComputedStyle(img).opacity,
     };
   })()`);
   assert.equal(settled.filter, "");
-  assert.equal(settled.mask, "");
-  assert.equal(settled.clip, "");
+  assert.equal(settled.mask, "none");
+  assert.equal(settled.glAttr, null);
   assert.equal(settled.canvas, 0);
   assert.equal(settled.opacity, "1");
   assert.deepEqual(page.exceptions, []);
   await page.close();
 });
 
-test("no leaked canvases or filters after a jump", async () => {
+test("no leaked active ink slots after a jump", async () => {
   const page = await openReady();
   await page.scrollTo(await maxScroll(page));
   await settle(page);
   const items = await snap(page);
   const withRes = items.filter((i) => i.hasRes);
-  const live = await page.eval(`
-    document.querySelectorAll("canvas.ink-canvas, canvas.ink-bg-canvas").length +
-    Array.from(document.querySelectorAll("*")).filter((e) => (e.style.filter || "").includes("url(")).length
-  `);
-  assert.equal(live, withRes.length, "live canvases+filters must match items holding resources");
+  const live = await page.eval(`document.querySelectorAll("[data-ink-gl]").length`);
+  assert.equal(live, withRes.length, "active GL slots must match items holding resources");
   for (const i of withRes) assert.ok(i.vis > 0 && i.vis < 1, `hasRes item at vis ${i.vis}`);
   assert.deepEqual(page.exceptions, []);
   await page.close();
@@ -603,10 +580,9 @@ test("intro and scripted scroll have no long animation frames", async () => {
 const JUMP_SAMPLER = `
   window.__jumps = [];
   window.__svgFilters = 0;
-  window.__canvases = 0;
+  window.__perItemCanvases = 0;
   window.__midOpacity = 0;
-  window.__masked = 0;
-  window.__hiddenMasked = [];
+  window.__glFrames = 0;
   (function loop() {
     requestAnimationFrame(() => {
       const d = window.__pressDebug;
@@ -616,13 +592,10 @@ const JUMP_SAMPLER = `
           if ((el.style.filter || "").includes("url(")) window.__svgFilters++;
           const o = parseFloat(el.style.opacity);
           if (o > 0.08 && o < 0.92) window.__midOpacity++;
-          if (el.classList.contains("ink-masked")) {
-            window.__masked++;
-            if (getComputedStyle(el).opacity === "0") window.__hiddenMasked.push(el.className || el.tagName);
-          }
         });
+        if (document.querySelectorAll("[data-ink-gl]").length > 0) window.__glFrames++;
         const canvases = document.querySelectorAll("canvas.ink-canvas, canvas.ink-bg-canvas").length;
-        if (canvases > window.__canvases) window.__canvases = canvases;
+        if (canvases > window.__perItemCanvases) window.__perItemCanvases = canvases;
         if (window.__prev) {
           snap.forEach((item, i) => {
             const prev = window.__prev[i];
@@ -638,7 +611,7 @@ const JUMP_SAMPLER = `
   })();
 `;
 
-test("phone intro inks without skipping ahead", async () => {
+test("phone intro inks smoothly via procedural WebGL without skipping ahead", async () => {
   const page = await browser.open("/", {
     width: 390,
     height: 844,
@@ -652,18 +625,16 @@ test("phone intro inks without skipping ahead", async () => {
   assert.deepEqual(jumps, [], `ink jumped: ${JSON.stringify(jumps.slice(0, 4))}`);
   const phoneInk = await page.eval(`({
     svg: window.__svgFilters,
-    canvases: window.__canvases,
+    perItemCanvases: window.__perItemCanvases,
     mid: window.__midOpacity,
-    masked: window.__masked,
-    hidden: window.__hiddenMasked.slice(0, 4),
+    glFrames: window.__glFrames,
     gate: window.__pressDebug.gate
   })`);
   assert.equal(phoneInk.svg, 0, "phone ink must not use SVG filters");
-  assert.equal(phoneInk.canvases, 0, "phone ink must not blit WebGL canvases");
-  assert.equal(phoneInk.gate.maskFrames, 31, "mask frames are built behind the gate");
-  assert.ok(phoneInk.masked > 8, `expected inked mask frames, saw ${phoneInk.masked}`);
-  assert.equal(phoneInk.mid, 0, "phone ink is a mask, not a fade");
-  assert.deepEqual(phoneInk.hidden, [], "a masked element must be visible");
+  assert.equal(phoneInk.perItemCanvases, 0, "phone ink must not blit per-item 2D canvases");
+  assert.equal(phoneInk.gate.proceduralGL, true, "procedural WebGL stages compile behind the gate");
+  assert.ok(phoneInk.glFrames > 8, `expected procedural GL frames, saw ${phoneInk.glFrames}`);
+  assert.equal(phoneInk.mid, 0, "phone ink is procedural shader ink, not an opacity fade");
   const vh = 844;
   const items = await snap(page);
   assertAllInked(

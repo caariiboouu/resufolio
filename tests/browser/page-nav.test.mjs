@@ -227,7 +227,7 @@ test("new page inks in and plates still re-ink", async () => {
   assert.equal(await page.eval(plateVis), 1);
 
   const leaks = await page.eval(`(() => {
-    const live = document.querySelectorAll("canvas.ink-canvas, canvas.ink-bg-canvas, .ink-masked").length +
+    const live = document.querySelectorAll("canvas.ink-canvas, canvas.ink-bg-canvas, .ink-masked, [data-ink-gl]").length +
       Array.from(document.querySelectorAll("*")).filter((e) => (e.style.filter || "").includes("url(")).length;
     return { live, holding: __pressDebug.snapshot().filter((i) => i.hasRes).length };
   })()`);

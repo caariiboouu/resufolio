@@ -1,14 +1,16 @@
 /* ==========================================================================
-   press.js — XIV-inspired paper & ink engine, bound to scroll position.
-     • Each animated element (text, dark block, woodcut plate) has an ink
-       level `vis` in [0,1] that is a pure function of where it sits on
+   press.js — Procedural Retina WebGL paper & ink engine, bound to scroll.
+     • Each animated element (text, card stock block, woodcut plate, mark) has
+       an ink level `vis` in [0,1] that is a pure function of where it sits on
        screen (math in ink-math.js): it bleeds in across the bottom band and
-       evaporates across the top band, reversing exactly when you scroll back.
-     • One RAF loop eases every `vis` toward its target and sleeps when idle.
-     • Plates/blocks render through one fixed-size offscreen WebGL1 canvas
-       (viewport + scissor sub-rect blits); text through a recycled pool of
-       pre-baked-grain SVG filters. Mid-ink elements hold a canvas/filter;
-       fully inked or blank ones hold nothing.
+       evaporates across the top band, reversing smoothly when you scroll back.
+     • Non-raster per-pixel GLSL simplex & rag-paper fiber shaders render at
+       native Retina DPR across two persistent viewport WebGL stages (`bg`
+       behind <main>/<header> for card stock; `fg` above for woodcut plates,
+       mark, and stock-matched type veils). Zero CSS masks, zero SVG filters,
+       zero 2D canvas readbacks, and zero per-frame DOM style mutations.
+     • Once an item reaches vis 0 or 1, WebGL draws nothing for it and the
+       live DOM shows directly; when all items rest, both stages sleep clear.
    ========================================================================== */
 
 (function () {
@@ -35,49 +37,267 @@
   docEl.classList.add("press-ready");
 
   // =========================================================================
-  // 1. SINGLE FIXED-SIZE OFFSCREEN WEBGL1 ENGINE (ZERO FRAMEBUFFER CHURN)
+  // 1. PROCEDURAL RETINA WEBGL STAGES (ANALYTICAL SIMPLEX + PAPER FIBERS)
   // =========================================================================
 
-  const GL_SIZE = 512;
-
-  const VERT_SRC = `
-    attribute vec2 aPos;
+  const QUAD_VERT_SRC = `
+    attribute vec2 aUnit;
+    uniform vec4 uQuad;
+    uniform vec2 uView;
     varying vec2 vUv;
     void main() {
-      vUv = vec2(aPos.x * 0.5 + 0.5, 0.5 - aPos.y * 0.5);
-      gl_Position = vec4(aPos, 0.0, 1.0);
+      vUv = aUnit;
+      vec2 css = uQuad.xy + aUnit * uQuad.zw;
+      vec2 ndc = vec2((css.x / uView.x) * 2.0 - 1.0, 1.0 - (css.y / uView.y) * 2.0);
+      gl_Position = vec4(ndc, 0.0, 1.0);
     }
   `;
 
-  // 5-tap optimized XIV cardInkSaturate + cardInkEvaporate
-  const PLATE_FRAG_SRC = `
+  // Shared analytical 2D simplex noise
+  const GLSL_NOISE = `
+    #ifdef GL_FRAGMENT_PRECISION_HIGH
+    precision highp float;
+    #else
     precision mediump float;
+    #endif
+
+    vec3 mod289_3(vec3 x) { return x - floor(x * (1.0 / 289.0)) * 289.0; }
+    vec2 mod289_2(vec2 x) { return x - floor(x * (1.0 / 289.0)) * 289.0; }
+    vec3 permute3(vec3 x) { return mod289_3(((x * 34.0) + 1.0) * x); }
+
+    float snoise(vec2 v) {
+      const vec4 C = vec4(0.211324865405187, 0.366025403784439,
+                         -0.577350269189626, 0.024390243902439);
+      vec2 i = floor(v + dot(v, C.yy));
+      vec2 x0 = v - i + dot(i, C.xx);
+      vec2 i1 = (x0.x > x0.y) ? vec2(1.0, 0.0) : vec2(0.0, 1.0);
+      vec4 x12 = x0.xyxy + C.xxzz;
+      x12.xy -= i1;
+      i = mod289_2(i);
+      vec3 p = permute3(permute3(i.y + vec3(0.0, i1.y, 1.0)) + i.x + vec3(0.0, i1.x, 1.0));
+      vec3 m = max(0.5 - vec3(dot(x0, x0), dot(x12.xy, x12.xy), dot(x12.zw, x12.zw)), 0.0);
+      m = m * m;
+      m = m * m;
+      vec3 x = 2.0 * fract(p * C.www) - 1.0;
+      vec3 h = abs(x) - 0.5;
+      vec3 ox = floor(x + 0.5);
+      vec3 a0 = x - ox;
+      m *= 1.79284291400159 - 0.85373472095314 * (a0 * a0 + h * h);
+      vec3 g;
+      g.x = a0.x * x0.x + h.x * x0.y;
+      g.yz = a0.yz * x12.xz + h.yz * x12.yw;
+      return 130.0 * dot(m, g);
+    }
+  `;
+
+  // Shared procedural block ink & stock helpers
+  const GLSL_COMMON = `
+    ${GLSL_NOISE}
+
+    float sdRoundBox(vec2 p, vec2 b, float r) {
+      vec2 q = abs(p) - b + vec2(r);
+      return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - r;
+    }
+
+    // Evaluates [0..1] procedural rag-paper saturation for a card/header block
+    // in continuous document-locked CSS pixels (never tiles, infinite resolution).
+    vec2 evalBlockField(vec2 localCss, vec2 boxSize, float vis, float isOut, vec2 seedOff, float radius) {
+      float q = clamp(vis, 0.0, 1.0);
+      vec2 p = localCss + seedOff;
+      vec2 w = vec2(snoise(p * 0.0042), snoise(p * 0.0042 + vec2(19.7, 7.3))) * 26.0;
+      float f = 0.42 * snoise((p + w) * 0.0074)
+              + 0.28 * snoise((p + w * 0.55) * 0.018 + vec2(5.2, -8.4))
+              + 0.18 * snoise(p * 0.048 + vec2(-13.1, 4.7))
+              + 0.12 * snoise(p * 0.155 + vec2(21.3, 11.9));
+      float field = clamp(0.5 + 0.52 * f, 0.04, 0.96);
+
+      vec2 halfB = boxSize * 0.5;
+      vec2 center = localCss - halfB;
+      vec2 normC = center / max(halfB, vec2(1.0));
+      float edgeDist = clamp(length(normC) * 0.7071, 0.0, 1.0);
+      float bias = isOut > 0.5 ? (0.5 - edgeDist) * 0.11 : (edgeDist - 0.5) * 0.11;
+      float thresh = clamp(field + bias, 0.03, 0.968);
+
+      float inv = 1.0 - q;
+      float wobble = f * 3.2 * inv;
+      float d = sdRoundBox(center, halfB, radius) + wobble;
+      float shape = 1.0 - smoothstep(-0.65, 0.65 + 1.4 * inv, d);
+      float ink = shape * smoothstep(thresh - 0.025, thresh + 0.025, q);
+      return vec2(ink, d);
+    }
+
+    vec3 evalCardFill(vec2 localCss, vec2 boxSize, float style, sampler2D paperDark) {
+      if (style < 0.5) {
+        // 0: header.site-header
+        float t = clamp(localCss.y / max(boxSize.y, 1.0), 0.0, 1.0);
+        return mix(vec3(0.0902, 0.0902, 0.0863), vec3(0.102, 0.102, 0.098), t);
+      }
+      if (style < 1.5) {
+        // 1: .pillars-band, .rd-card
+        vec3 base = vec3(0.102, 0.102, 0.098);
+        vec4 dk = texture2D(paperDark, fract(localCss / 256.0));
+        return mix(base, dk.rgb, dk.a);
+      }
+      if (style < 2.5) {
+        // 2: .plate-dark (145deg gradient + paper-dark.webp)
+        vec2 dir = vec2(0.573576, 0.819152);
+        float span = max(boxSize.x * dir.x + boxSize.y * dir.y, 1.0);
+        float gt = clamp(0.5 + dot(localCss - boxSize * 0.5, dir) / span, 0.0, 1.0);
+        vec3 c0 = vec3(0.102, 0.102, 0.098);
+        vec3 c1 = vec3(0.1333, 0.1333, 0.1255);
+        vec3 c2 = vec3(0.0863, 0.0863, 0.0824);
+        vec3 base = gt <= 0.55 ? mix(c0, c1, gt / 0.55) : mix(c1, c2, (gt - 0.55) / 0.45);
+        vec4 dk = texture2D(paperDark, fract(localCss / 256.0));
+        return mix(base, dk.rgb, dk.a);
+      }
+      // 3 & 4: .project, .plate-paper, .resume-panel (--paper-light #F2ECE0)
+      return vec3(0.949, 0.9255, 0.8784);
+    }
+  `;
+
+  const BLOCK_FRAG_SRC = `
+    ${GLSL_COMMON}
+    uniform vec2 uView;
+    uniform float uDpr;
+    uniform vec4 uBox;      // (left, top, width, height) in CSS viewport px
+    uniform vec4 uParams;   // (vis, isOut, style, 0)
+    uniform vec2 uSeedOff;
+    uniform sampler2D uPaperDark;
+
+    void main() {
+      float vis = uParams.x;
+      if (vis <= 0.001) { gl_FragColor = vec4(0.0); return; }
+
+      vec2 vCss = vec2(gl_FragCoord.x / uDpr, uView.y - gl_FragCoord.y / uDpr);
+      vec2 local = vCss - uBox.xy;
+      float style = uParams.z;
+      float radius = style < 0.5 ? 0.0 : 10.0;
+
+      vec2 bf = evalBlockField(local, uBox.zw, vis, uParams.y, uSeedOff, radius);
+      float alpha = bf.x;
+      if (alpha <= 0.002) { gl_FragColor = vec4(0.0); return; }
+
+      vec3 col = evalCardFill(local, uBox.zw, style, uPaperDark);
+
+      // Wet capillary rim pigment darkening right along the active fiber front
+      float rim = 4.0 * alpha * (1.0 - alpha);
+      col *= (1.0 - 0.075 * rim);
+
+      // Crisp 1px stock borders & inner hairline as the sheet settles
+      float d = bf.y;
+      float borderReady = smoothstep(0.35, 0.92, vis);
+      if (style < 0.5) {
+        float bLine = smoothstep(uBox.w - 1.2, uBox.w - 0.2, local.y);
+        col = mix(col, vec3(0.9294, 0.898, 0.8314), bLine * 0.12 * borderReady);
+        float glowX = 1.0 - abs((local.x / max(uBox.z, 1.0)) * 2.0 - 1.0);
+        float glowY = smoothstep(uBox.w - 3.2, uBox.w - 0.2, local.y);
+        col = mix(col, vec3(0.3294, 0.6745, 0.6078), clamp(glowX, 0.0, 1.0) * glowY * 0.29 * borderReady);
+      } else if (style < 2.5) {
+        float bRing = smoothstep(-1.6, -0.5, d) * (1.0 - smoothstep(-0.5, 0.6, d));
+        col = mix(col, vec3(0.9294, 0.898, 0.8314), bRing * 0.14 * borderReady);
+      } else {
+        float bAlpha = style < 3.5 ? 0.16 : 0.30;
+        float bRing = smoothstep(-1.6, -0.5, d) * (1.0 - smoothstep(-0.5, 0.6, d));
+        col = mix(col, vec3(0.098, 0.098, 0.094), bRing * bAlpha * borderReady);
+        if (style > 3.5) {
+          float dIn = sdRoundBox(local - uBox.zw * 0.5, uBox.zw * 0.5 - vec2(7.5), 6.0);
+          float inRing = (1.0 - smoothstep(0.0, 1.0, abs(dIn))) * borderReady;
+          col = mix(col, vec3(0.098, 0.098, 0.094), inRing * 0.08);
+        }
+      }
+
+      gl_FragColor = vec4(col * alpha, alpha);
+    }
+  `;
+
+  const TEXT_FRAG_SRC = `
+    ${GLSL_COMMON}
+    uniform vec2 uView;
+    uniform float uDpr;
+    uniform float uScrollY;
+    uniform float uPageW;
+    uniform vec4 uBox;         // text element (left, top, width, height) in CSS viewport px
+    uniform vec4 uParams;      // (vis, isOut, stockStyle, hasParent)
+    uniform vec2 uSeedOff;
+    uniform vec4 uParentBox;   // parent block (left, top, width, height) in CSS viewport px
+    uniform vec4 uParentState; // (parentVis, parentIsOut, parentSeedX, parentSeedY)
+    uniform sampler2D uPaperLight;
+    uniform sampler2D uPaperDark;
+
+    vec3 sampleBodyPaper(vec2 docCss) {
+      vec3 base = texture2D(uPaperLight, fract(docCss / 256.0)).rgb;
+      vec2 rg = vec2((docCss.x - 0.14 * uPageW) / 1100.0, docCss.y / 760.0);
+      float ra = 0.24 * clamp(1.0 - length(rg) / 0.72, 0.0, 1.0);
+      return mix(base, vec3(1.0, 0.9804, 0.9333), ra);
+    }
+
+    void main() {
+      float vis = clamp(uParams.x, 0.0, 1.0);
+      if (vis >= 0.999) { gl_FragColor = vec4(0.0); return; }
+
+      vec2 vCss = vec2(gl_FragCoord.x / uDpr, uView.y - gl_FragCoord.y / uDpr);
+      vec2 docCss = vec2(vCss.x, vCss.y + uScrollY);
+      vec2 local = vCss - uBox.xy;
+
+      // Soft outer feather outside the text element's glyph box [0..w, 0..h]
+      float dBox = sdRoundBox(local - uBox.zw * 0.5, uBox.zw * 0.5 + vec2(3.0), 4.0);
+      float feather = 1.0 - smoothstep(0.0, 4.5, dBox);
+      if (feather <= 0.002) { gl_FragColor = vec4(0.0); return; }
+
+      // Fine type-scale capillary fibers + directional press-roller sweep
+      vec2 p = local + uSeedOff;
+      vec2 uv = clamp(local / max(uBox.zw, vec2(1.0)), 0.0, 1.0);
+      float isOut = uParams.y;
+      float sweep = isOut > 0.5
+        ? (0.5 - (uv.y * 0.72 + uv.x * 0.28)) * 0.17
+        : (uv.x * 0.32 + uv.y * 0.68 - 0.5) * 0.17;
+
+      vec2 w = vec2(snoise(p * 0.020), snoise(p * 0.020 + vec2(13.7, 5.9))) * 7.5;
+      float f = 0.38 * snoise((p + w) * 0.031)
+              + 0.30 * snoise((p + w * 0.5) * 0.078 + vec2(7.1, -3.8))
+              + 0.19 * snoise(p * 0.195 + vec2(-9.4, 12.2))
+              + 0.13 * snoise(p * 0.48 + vec2(17.6, -6.1));
+      float thresh = clamp(0.5 + 0.52 * f + sweep, 0.032, 0.966);
+      float T = vis <= 0.001 ? 0.0 : smoothstep(thresh - 0.028, thresh + 0.028, vis);
+
+      vec3 paper = sampleBodyPaper(docCss);
+      float B = 1.0;
+      vec3 cover = paper;
+
+      if (uParams.w > 0.5) {
+        float pStyle = uParams.z;
+        vec2 pLocal = vCss - uParentBox.xy;
+        vec3 stock = evalCardFill(pLocal, uParentBox.zw, pStyle, uPaperDark);
+        float pVis = uParentState.x;
+        if (pVis >= 0.999) {
+          B = 1.0;
+        } else if (pVis <= 0.001) {
+          B = 0.0;
+        } else {
+          float pRad = pStyle < 0.5 ? 0.0 : 10.0;
+          B = evalBlockField(pLocal, uParentBox.zw, pVis, uParentState.y, uParentState.zw, pRad).x;
+        }
+        cover = mix(paper, stock, B);
+      }
+
+      float reveal = B * T;
+      float veilAlpha = (1.0 - reveal) * feather;
+      if (veilAlpha <= 0.002) { gl_FragColor = vec4(0.0); return; }
+
+      gl_FragColor = vec4(cover * veilAlpha, veilAlpha);
+    }
+  `;
+
+  // Native-Retina woodcut plate & circular mark shader (5-tap local line density
+  // + 5-tap capillary bleed + analytical simplex fibers, direct to swapchain).
+  const PLATE_FRAG_SRC = `
+    ${GLSL_NOISE}
     uniform sampler2D uTex;
     uniform vec2 uTexel;
-    uniform float uProgress;
-    uniform float uSeed;
-    uniform float uIsDark;
-    uniform float uMode;
+    uniform vec4 uParams; // (progress, mode, isDark, isCircle)
+    uniform vec2 uSeedOff;
     varying vec2 vUv;
 
-    float hash21(vec2 p) {
-      p = fract(p * vec2(123.34, 456.21));
-      p += dot(p, p + 45.32);
-      return fract(p.x * p.y);
-    }
-
-    float valueNoise(vec2 p) {
-      vec2 i = floor(p);
-      vec2 f = fract(p);
-      vec2 u = f * f * (3.0 - 2.0 * f);
-      float a = hash21(i);
-      float b = hash21(i + vec2(1.0, 0.0));
-      float c = hash21(i + vec2(0.0, 1.0));
-      float d = hash21(i + vec2(1.0, 1.0));
-      return mix(mix(a, b, u.x), mix(c, d, u.x), u.y) * 2.0 - 1.0;
-    }
-
-    // 5-tap diagonal ring (44% fewer texture fetches than 9-tap, identical thickness read)
     float localDensity(vec2 uv, float radiusPx) {
       vec2 r = uTexel * radiusPx * 0.7071;
       float sum = texture2D(uTex, uv).a;
@@ -88,37 +308,45 @@
       return sum * 0.2;
     }
 
-    void main() {
-      vec4 base = texture2D(uTex, vUv);
-      const mat2 ROT = mat2(0.8, -0.6, 0.6, 0.8);
-      vec2 sOff = vec2(fract(uSeed * 0.1031), fract(uSeed * 0.1733)) * 37.0;
-      vec2 p0 = vUv * 12.5 + sOff;
-      float warp = valueNoise(p0 * 0.45 + 5.7);
-      float n1 = valueNoise(p0 + vec2(warp, -warp) * 0.65) * 0.62;
-      vec2 p1 = ROT * (vUv * 33.0) + sOff * 1.7;
-      float n2 = valueNoise(p1 + warp * 0.85) * 0.34;
-      float n3 = valueNoise(ROT * p1 * 2.15 + 3.1) * 0.18;
-      float grain = n1 + n2 + n3;
-      float density = localDensity(vUv, 4.2);
-      float edge = 0.065;
+    vec3 gradeMark(vec3 c) {
+      float luma = dot(c, vec3(0.2126, 0.7152, 0.0722));
+      vec3 sat = mix(vec3(luma), c, 0.92);
+      return clamp((sat - 0.5) * 1.03 + 0.5, 0.0, 1.0);
+    }
 
-      if (uMode > 0.5) {
+    void main() {
+      float circleMask = 1.0;
+      if (uParams.w > 0.5) {
+        circleMask = 1.0 - smoothstep(0.488, 0.50, length(vUv - vec2(0.5)));
+        if (circleMask <= 0.002) { gl_FragColor = vec4(0.0); return; }
+      }
+
+      vec4 base = texture2D(uTex, vUv);
+      vec2 np = vUv * 18.0 + uSeedOff * 0.05;
+      float w = snoise(np * 0.42);
+      float grain = snoise(np + vec2(w, -w) * 0.45) * 0.62
+                  + snoise(vUv * 52.0 + uSeedOff * 0.11) * 0.34
+                  + snoise(vUv * 128.0 - uSeedOff * 0.07) * 0.18;
+      float density = localDensity(vUv, 4.2);
+      float edge = 0.062;
+
+      if (uParams.y > 0.5) {
         if (base.a < 0.015) { gl_FragColor = vec4(0.0); return; }
-        float p = clamp(uProgress, 0.0, 1.0);
+        float p = clamp(uParams.x, 0.0, 1.0);
         float radial = (0.5 - length(vUv - vec2(0.5))) * 0.20;
-        float t = clamp(mix(0.08, 0.80, density) + radial + 0.16 * grain, 0.05, 0.94);
+        float t = clamp(mix(0.08, 0.80, density) + radial + 0.16 * grain, 0.04, 0.95);
         float keep = 1.0 - smoothstep(t - edge, t + edge, p);
-        float outAlpha = base.a * keep * (1.0 - 0.30 * p);
-        gl_FragColor = vec4(base.rgb * outAlpha, outAlpha);
+        vec3 rgb = uParams.w > 0.5 ? gradeMark(base.rgb) : base.rgb;
+        float outAlpha = base.a * keep * (1.0 - 0.30 * p) * circleMask;
+        gl_FragColor = vec4(rgb * outAlpha, outAlpha);
         return;
       }
 
-      float q = clamp(uProgress, 0.0, 1.0);
+      float q = clamp(uParams.x, 0.0, 1.0);
       float bleedPx = 3.4 * (1.0 - q) * (1.0 - q * 0.35);
       vec3 bleedRgb = base.rgb;
       float bleedAlpha = base.a;
 
-      // 5-tap capillary bleed blur (skipped cleanly once ink is nearly dry)
       if (bleedPx >= 0.25) {
         vec2 br = uTexel * bleedPx;
         vec3 cSum = base.rgb * base.a;
@@ -135,43 +363,27 @@
       if (base.a < 0.015 && bleedAlpha < 0.015) { gl_FragColor = vec4(0.0); return; }
 
       float radial = length(vUv - vec2(0.5)) * 0.24;
-      float threshold = clamp(mix(0.72, 0.09, density) + radial + 0.16 * grain, 0.05, 0.94);
+      float threshold = clamp(mix(0.72, 0.09, density) + radial + 0.16 * grain, 0.04, 0.95);
       float appear = smoothstep(threshold - edge, threshold + edge, q);
 
       float peak = 0.18 * 4.0 * q * (1.0 - q);
-      vec3 rgb = bleedRgb;
-      if (uIsDark > 0.5) {
+      vec3 rgb = uParams.w > 0.5 ? gradeMark(bleedRgb) : bleedRgb;
+      if (uParams.z > 0.5) {
         rgb = mix(rgb, min(rgb * 1.12 + 0.04, vec3(1.0)), peak);
       } else {
         rgb = rgb * (1.0 - peak);
       }
 
-      float outAlpha = mix(bleedAlpha, base.a, smoothstep(0.65, 1.0, q)) * appear;
+      float outAlpha = mix(bleedAlpha, base.a, smoothstep(0.65, 1.0, q)) * appear * circleMask;
       gl_FragColor = vec4(rgb * outAlpha, outAlpha);
     }
   `;
 
-  let sharedGL = null;
-  let glInitDone = false;
+  let stages = null;
+  let glAttempted = false;
+  const paperImgs = { light: null, dark: null };
 
-  function getSharedGL() {
-    if (glInitDone) return sharedGL;
-    glInitDone = true;
-
-    const canvas = document.createElement("canvas");
-    canvas.width = GL_SIZE;
-    canvas.height = GL_SIZE;
-
-    const gl = canvas.getContext("webgl", {
-      alpha: true,
-      premultipliedAlpha: true,
-      antialias: false,
-      depth: false,
-      stencil: false,
-      preserveDrawingBuffer: true,
-    });
-    if (!gl) return null;
-
+  function compileProgram(gl, vsSrc, fsSrc) {
     function compile(type, src) {
       const s = gl.createShader(type);
       gl.shaderSource(s, src);
@@ -182,61 +394,149 @@
       }
       return s;
     }
-
-    function link(vsSrc, fsSrc) {
-      const vs = compile(gl.VERTEX_SHADER, vsSrc);
-      const fs = compile(gl.FRAGMENT_SHADER, fsSrc);
-      if (!vs || !fs) return null;
-      const p = gl.createProgram();
-      gl.attachShader(p, vs);
-      gl.attachShader(p, fs);
-      gl.linkProgram(p);
-      if (!gl.getProgramParameter(p, gl.LINK_STATUS)) return null;
-      return p;
-    }
-
-    const plateProg = link(VERT_SRC, PLATE_FRAG_SRC);
-    if (!plateProg) return null;
-
-    const buf = gl.createBuffer();
-    gl.bindBuffer(gl.ARRAY_BUFFER, buf);
-    gl.bufferData(
-      gl.ARRAY_BUFFER,
-      new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]),
-      gl.STATIC_DRAW
-    );
-
-    gl.enable(gl.SCISSOR_TEST);
-    gl.clearColor(0, 0, 0, 0);
-
-    const plateLoc = {
-      aPos: gl.getAttribLocation(plateProg, "aPos"),
-      uTexel: gl.getUniformLocation(plateProg, "uTexel"),
-      uProgress: gl.getUniformLocation(plateProg, "uProgress"),
-      uSeed: gl.getUniformLocation(plateProg, "uSeed"),
-      uIsDark: gl.getUniformLocation(plateProg, "uIsDark"),
-      uMode: gl.getUniformLocation(plateProg, "uMode"),
-    };
-
-    sharedGL = {
-      canvas,
-      gl,
-      buf,
-      plateProg,
-      plateLoc,
-      texCache: new WeakMap(),
-    };
-    return sharedGL;
+    const vs = compile(gl.VERTEX_SHADER, vsSrc);
+    const fs = compile(gl.FRAGMENT_SHADER, fsSrc);
+    if (!vs || !fs) return null;
+    const p = gl.createProgram();
+    gl.attachShader(p, vs);
+    gl.attachShader(p, fs);
+    gl.linkProgram(p);
+    if (!gl.getProgramParameter(p, gl.LINK_STATUS)) return null;
+    return p;
   }
 
-  function getPlateTexture(ctx, img) {
-    let tex = ctx.texCache.get(img);
-    if (tex) return tex;
-    const { gl } = ctx;
-    tex = gl.createTexture();
+  function makeFallbackTex(gl, rgba) {
+    const tex = gl.createTexture();
     gl.bindTexture(gl.TEXTURE_2D, tex);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(rgba));
+    return tex;
+  }
+
+  function createGlLayer(className) {
+    const canvas = document.createElement("canvas");
+    canvas.className = `press-gl ${className}`;
+    canvas.setAttribute("aria-hidden", "true");
+    canvas.style.visibility = "hidden";
+    const gl = canvas.getContext("webgl", {
+      alpha: true,
+      premultipliedAlpha: true,
+      antialias: false,
+      depth: false,
+      stencil: false,
+      preserveDrawingBuffer: false,
+    });
+    if (!gl) return null;
+
+    const quadBuf = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, quadBuf);
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([0, 0, 1, 0, 0, 1, 1, 1]), gl.STATIC_DRAW);
+    gl.enable(gl.BLEND);
+    gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+    gl.clearColor(0, 0, 0, 0);
+
+    return {
+      canvas,
+      gl,
+      quadBuf,
+      w: 0,
+      h: 0,
+      dpr: 0,
+      dirty: false,
+      visible: false,
+      texCache: new WeakMap(),
+    };
+  }
+
+  function getStages() {
+    if (glAttempted) return stages;
+    glAttempted = true;
+    if (!document.body) return null;
+
+    const bg = createGlLayer("press-gl-bg");
+    const fg = createGlLayer("press-gl-fg");
+    if (!bg || !fg) return null;
+
+    const blockProg = compileProgram(bg.gl, QUAD_VERT_SRC, BLOCK_FRAG_SRC);
+    const textProg = compileProgram(fg.gl, QUAD_VERT_SRC, TEXT_FRAG_SRC);
+    const plateProg = compileProgram(fg.gl, QUAD_VERT_SRC, PLATE_FRAG_SRC);
+    if (!blockProg || !textProg || !plateProg) return null;
+
+    const loc = (gl, prog, names) => {
+      const out = { aUnit: gl.getAttribLocation(prog, "aUnit") };
+      for (const n of names) out[n] = gl.getUniformLocation(prog, n);
+      return out;
+    };
+
+    bg.blockProg = blockProg;
+    bg.blockLoc = loc(bg.gl, blockProg, [
+      "uQuad", "uView", "uDpr", "uBox", "uParams", "uSeedOff", "uPaperDark",
+    ]);
+    bg.paperDarkTex = makeFallbackTex(bg.gl, [0, 0, 0, 0]);
+
+    fg.textProg = textProg;
+    fg.textLoc = loc(fg.gl, textProg, [
+      "uQuad", "uView", "uDpr", "uScrollY", "uPageW", "uBox", "uParams",
+      "uSeedOff", "uParentBox", "uParentState", "uPaperLight", "uPaperDark",
+    ]);
+    fg.plateProg = plateProg;
+    fg.plateLoc = loc(fg.gl, plateProg, [
+      "uQuad", "uView", "uTex", "uTexel", "uParams", "uSeedOff",
+    ]);
+    fg.paperLightTex = makeFallbackTex(fg.gl, [231, 222, 202, 255]);
+    fg.paperDarkTex = makeFallbackTex(fg.gl, [0, 0, 0, 0]);
+
+    document.body.insertBefore(bg.canvas, document.body.firstChild);
+    document.body.appendChild(fg.canvas);
+
+    stages = { bg, fg };
+    syncStageSizes();
+    return stages;
+  }
+
+  function syncLayerSize(layer, vw, vh, dpr) {
+    const pw = Math.max(1, Math.round(vw * dpr));
+    const ph = Math.max(1, Math.round(vh * dpr));
+    if (layer.w === pw && layer.h === ph && layer.dpr === dpr) return;
+    layer.w = pw;
+    layer.h = ph;
+    layer.dpr = dpr;
+    layer.canvas.width = pw;
+    layer.canvas.height = ph;
+    layer.gl.viewport(0, 0, pw, ph);
+  }
+
+  function syncStageSizes() {
+    if (!stages) return;
+    const vw = window.innerWidth || 1280;
+    const vh = window.innerHeight || 900;
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    syncLayerSize(stages.bg, vw, vh, dpr);
+    syncLayerSize(stages.fg, vw, vh, dpr);
+  }
+
+  function setLayerVisible(layer, show) {
+    if (layer.visible === show) return;
+    layer.visible = show;
+    layer.canvas.style.visibility = show ? "visible" : "hidden";
+  }
+
+  function getImageTexture(layer, img, repeat) {
+    if (!img || !img.complete || img.naturalWidth <= 0) return null;
+    let tex = layer.texCache.get(img);
+    if (tex) return tex;
+    const { gl } = layer;
+    const pot =
+      (img.naturalWidth & (img.naturalWidth - 1)) === 0 &&
+      (img.naturalHeight & (img.naturalHeight - 1)) === 0;
+    const wrap = repeat && pot ? gl.REPEAT : gl.CLAMP_TO_EDGE;
+    tex = gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D, tex);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, wrap);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, wrap);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
     try {
@@ -245,53 +545,109 @@
       gl.deleteTexture(tex);
       return null;
     }
-    ctx.texCache.set(img, tex);
+    layer.texCache.set(img, tex);
     return tex;
   }
 
+  // Forces Metal/ANGLE to finalize hardware render pipeline states behind the
+  // readiness gate so Frame 1 of the intro never hitches on lazy compilation.
+  function warmupStages() {
+    if (!stages) return;
+    const { bg, fg } = stages;
+    {
+      const { gl, blockProg, blockLoc: L } = bg;
+      gl.useProgram(blockProg);
+      gl.bindBuffer(gl.ARRAY_BUFFER, bg.quadBuf);
+      gl.enableVertexAttribArray(L.aUnit);
+      gl.vertexAttribPointer(L.aUnit, 2, gl.FLOAT, false, 0, 0);
+      gl.uniform2f(L.uView, 128, 128);
+      gl.uniform1f(L.uDpr, 1);
+      gl.uniform4f(L.uQuad, 0, 0, 1, 1);
+      gl.uniform4f(L.uBox, 0, 0, 1, 1);
+      gl.uniform4f(L.uParams, 0.5, 0, 1, 0);
+      gl.uniform2f(L.uSeedOff, 0, 0);
+      gl.activeTexture(gl.TEXTURE0);
+      gl.bindTexture(gl.TEXTURE_2D, bg.paperDarkTex);
+      gl.uniform1i(L.uPaperDark, 0);
+      gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+      gl.clear(gl.COLOR_BUFFER_BIT);
+    }
+    {
+      const { gl, textProg, textLoc: L, plateProg, plateLoc: P } = fg;
+      gl.bindBuffer(gl.ARRAY_BUFFER, fg.quadBuf);
+      gl.useProgram(textProg);
+      gl.enableVertexAttribArray(L.aUnit);
+      gl.vertexAttribPointer(L.aUnit, 2, gl.FLOAT, false, 0, 0);
+      gl.uniform2f(L.uView, 128, 128);
+      gl.uniform1f(L.uDpr, 1);
+      gl.uniform1f(L.uScrollY, 0);
+      gl.uniform1f(L.uPageW, 128);
+      gl.uniform4f(L.uQuad, 0, 0, 1, 1);
+      gl.uniform4f(L.uBox, 0, 0, 1, 1);
+      gl.uniform4f(L.uParams, 0.5, 0, 1, 1);
+      gl.uniform2f(L.uSeedOff, 0, 0);
+      gl.uniform4f(L.uParentBox, 0, 0, 1, 1);
+      gl.uniform4f(L.uParentState, 0.5, 0, 0, 0);
+      gl.activeTexture(gl.TEXTURE0);
+      gl.bindTexture(gl.TEXTURE_2D, fg.paperLightTex);
+      gl.uniform1i(L.uPaperLight, 0);
+      gl.activeTexture(gl.TEXTURE1);
+      gl.bindTexture(gl.TEXTURE_2D, fg.paperDarkTex);
+      gl.uniform1i(L.uPaperDark, 1);
+      gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+
+      gl.useProgram(plateProg);
+      gl.enableVertexAttribArray(P.aUnit);
+      gl.vertexAttribPointer(P.aUnit, 2, gl.FLOAT, false, 0, 0);
+      gl.uniform2f(P.uView, 128, 128);
+      gl.uniform4f(P.uQuad, 0, 0, 1, 1);
+      gl.uniform2f(P.uTexel, 0.01, 0.01);
+      gl.uniform4f(P.uParams, 0.5, 0, 0, 0);
+      gl.uniform2f(P.uSeedOff, 0, 0);
+      gl.activeTexture(gl.TEXTURE0);
+      gl.bindTexture(gl.TEXTURE_2D, fg.paperLightTex);
+      gl.uniform1i(P.uTex, 0);
+      gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+      gl.clear(gl.COLOR_BUFFER_BIT);
+    }
+  }
+
+  function uploadPaperTextures() {
+    if (!stages) return;
+    if (paperImgs.dark) {
+      const bgDk = getImageTexture(stages.bg, paperImgs.dark, true);
+      const fgDk = getImageTexture(stages.fg, paperImgs.dark, true);
+      if (bgDk) stages.bg.paperDarkTex = bgDk;
+      if (fgDk) stages.fg.paperDarkTex = fgDk;
+    }
+    if (paperImgs.light) {
+      const fgLt = getImageTexture(stages.fg, paperImgs.light, true);
+      if (fgLt) stages.fg.paperLightTex = fgLt;
+    }
+    warmupStages();
+  }
+
   // =========================================================================
-  // 2. INK ITEMS & RENDERERS — draw whatever ink level (vis) scroll dictates
+  // 2. INK ITEMS & LIFECYCLE — pure state handoff, zero per-frame DOM writes
   // =========================================================================
-  // InkItem = { el, kind: "plate" | "block" | "text", box (element measured),
-  //   pinned, seed, vis, target, phase: "in" | "out", phaseOverride, intro, res, state,
-  //   drawn: { vis, phase } }
-  // 0 < vis < 1 holds a display canvas (desktop plates), a pooled SVG filter
-  // (desktop text), or a CSS mask frame on the live element (blocks, the
-  // logo, and everything on phones). vis 0 and 1 release it and show
-  // nothing / the crisp element.
 
   const M = window.PressInkMath;
   let items = [];
 
-  // The look being drawn: a running replay overrides the position-derived phase.
   const phaseOf = (item) => item.phaseOverride || item.phase;
-  const clampInt = (v, lo, hi) => Math.max(lo, Math.min(hi, Math.round(v)));
   const isPlate = (item) => item.kind === "plate" || item.kind === "mark";
   const plateImg = (item) => item.box.querySelector("img");
-  // Phones, plus desktop WebKit for text: WebKit runs SVG displacement filter
-  // chains on the CPU, whereas GPU-composited mask layers cost almost nothing.
-  const isWebKit =
-    typeof navigator === "object" &&
-    /AppleWebKit/.test(navigator.userAgent) &&
-    !/Chrome|Chromium|CriOS|Edg|Firefox|FxiOS|OPR/.test(navigator.userAgent);
 
-  function useCssInk() {
-    const narrow = window.innerWidth <= 640;
-    const coarse = window.matchMedia && window.matchMedia("(pointer: coarse)").matches;
-    return narrow || coarse;
+  function blockStyleOf(box) {
+    if (!box || !box.matches) return 1;
+    if (box.matches("header.site-header")) return 0;
+    if (box.matches(".plate-dark")) return 2;
+    if (box.matches(".pillars-band, .rd-card")) return 1;
+    if (box.matches(".project")) return 3;
+    if (box.matches(".plate-paper, .resume-panel")) return 4;
+    return 1;
   }
 
-  // Blocks and the logo use the dual-field mask atlas everywhere; phones use
-  // it for all items; desktop Safari also uses it for text to avoid CPU SVG filters.
-  function usesMaskFrames(item) {
-    return (
-      Boolean(maskAtlasUrl) &&
-      (useCssInk() || item.kind === "block" || item.kind === "mark" || (isWebKit && item.kind === "text"))
-    );
-  }
-
-  // Writes the data-ink-* attribute the CSS keys off (and, for plates, the
-  // image's opacity) only when it actually changes.
   function setState(item, state) {
     if (item.state === state) return;
     item.state = state;
@@ -302,10 +658,7 @@
     } else {
       item.el.setAttribute("data-ink-state", state);
       const img = plateImg(item);
-      // Plates hide the photo behind the WebGL blit. The logo stays visible
-      // and is masked in place, so its opacity is left to CSS / the phone fade.
-      if (img && item.kind !== "mark") img.style.opacity = state === "done" ? "1" : "0";
-      else if (img) img.style.opacity = "";
+      if (img) img.style.opacity = state === "done" ? "1" : "0";
     }
   }
 
@@ -325,72 +678,34 @@
     if (!el) return;
     const ink = M.cssInk(item.vis);
     el.style.opacity = ink.opacity.toFixed(3);
-    if (item.kind === "block" || item.kind === "mark" || ink.blur < 0.12) {
-      el.style.filter = item.kind === "mark" ? "contrast(1.03) saturate(0.92)" : "";
-      return;
-    }
-    el.style.filter = `blur(${ink.blur.toFixed(2)}px)`;
-  }
-
-  const MASK_SIZE_PROP = "maskSize" in docEl.style ? "maskSize" : "webkitMaskSize";
-  const MASK_POS_PROP = "maskPosition" in docEl.style ? "maskPosition" : "webkitMaskPosition";
-
-  function itemSize(item) {
-    if (item.w > 0 && item.h > 0) return item;
-    const r = item.box.getBoundingClientRect();
-    item.w = r.width;
-    item.h = r.height;
-    return item;
   }
 
   function acquireInk(item) {
-    const phone = useCssInk();
-    if (usesMaskFrames(item)) {
-      const el = cssInkEl(item);
-      if (!el) return false;
-      // Non-repeating dual-field sheet sized to cover the element with slack,
-      // so neither blots nor holes ever tile and sibling elements get unique crops.
-      const box = itemSize(item);
-      const layout = M.atlasLayout(box.w, box.h, item.kind, item.seed);
-      el.classList.add("ink-masked");
-      el.style[MASK_SIZE_PROP] = layout.size;
-      item.res = { phone, maskEl: el, frame: -1, layout };
-      return true;
-    }
-    if (phone) {
-      item.res = { phone, css: true };
-      return true;
-    }
-    // Desktop blocks and the logo only ink through mask frames; without them
-    // they snap (see applyInk).
-    if (item.kind === "block" || item.kind === "mark") return false;
-    if (item.kind === "text") {
-      const filter = acquireTextInkFilter();
-      item.el.style.willChange = "filter";
-      item.el.style.filter = `url(#${filter.id})`;
-      item.res = { phone, filter, isDark: isOnDarkStock(item.el) };
+    const st = getStages();
+    if (st) {
+      if (isPlate(item)) {
+        const img = plateImg(item);
+        const tex = getImageTexture(st.fg, img, false);
+        if (!tex) return false;
+        item.el.setAttribute("data-ink-gl", "1");
+        item.res = {
+          gl: true,
+          tex,
+          texW: img.naturalWidth,
+          texH: img.naturalHeight,
+          isDark: item.el.dataset.stock === "dark" ? 1 : 0,
+          isCircle: item.kind === "mark" ? 1 : 0,
+        };
+        return true;
+      }
+      item.el.setAttribute("data-ink-gl", "1");
+      item.res = { gl: true };
       return true;
     }
 
-    const ctx = getSharedGL();
-    if (!ctx) return false;
-    const box = itemSize(item);
-    const img = plateImg(item);
-    const tex = img && img.complete && img.naturalWidth > 0 && getPlateTexture(ctx, img);
-    if (!tex) return false;
-    const dpr = Math.min(window.devicePixelRatio || 1, 1.35);
-    const w = clampInt((box.w || 320) * dpr, 64, GL_SIZE);
-    const h = clampInt((box.h || 320) * dpr, 64, GL_SIZE);
-    const extra = { tex, isDark: item.el.dataset.stock === "dark" ? 1 : 0 };
-
-    const canvas = document.createElement("canvas");
-    canvas.className = "ink-canvas";
-    canvas.width = w;
-    canvas.height = h;
-    const ctx2d = canvas.getContext("2d");
-    if (!ctx2d) return false;
-    item.box.appendChild(canvas);
-    item.res = Object.assign({ phone, ctx, canvas, ctx2d, w, h }, extra);
+    // No-WebGL fallback: plates snap at 0.5; blocks and text fade cleanly.
+    if (isPlate(item)) return false;
+    item.res = { css: true };
     return true;
   }
 
@@ -398,511 +713,178 @@
     const res = item.res;
     if (!res) return;
     item.res = null;
-    if (res.maskEl) {
-      clearMask(res.maskEl);
-      if (isPlate(item)) res.maskEl.style.opacity = "";
+    if (res.gl) {
+      item.el.removeAttribute("data-ink-gl");
     } else if (res.css) {
       clearCssInk(item);
-    } else if (item.kind === "text") {
-      item.el.style.filter = "";
-      item.el.style.willChange = "";
-      res.filter.release();
-    } else if (res.canvas.parentNode) {
-      res.canvas.parentNode.removeChild(res.canvas);
     }
     item.drawn.vis = -1;
     item.drawn.phase = "";
   }
 
-  function drawInk(item) {
-    const res = item.res;
-    const v = item.vis;
-    const out = phaseOf(item) === "out";
-
-    if (res.maskEl) {
-      // Only 2 non-repeating atlas layers: stepping changes only mask-position.
-      const [a, b] = M.layerFrames(v, M.ATLAS.K);
-      const key = (a << 8) | b;
-      if (key !== res.frame) {
-        res.frame = key;
-        res.maskEl.style[MASK_POS_PROP] = M.atlasPosition(res.layout, a, b);
-      }
-      // setState hides a plate's photo behind the WebGL blit; masked, it shows.
-      if (isPlate(item) && res.maskEl.style.opacity !== "1") res.maskEl.style.opacity = "1";
-      return;
-    }
-    if (res.css) {
-      paintCssInk(item);
-      return;
-    }
-
-    if (item.kind === "text") {
-      res.filter.update(out ? 1 - v : v, out ? "out" : "in", res.isDark);
-      return;
-    }
-
-    // Render into the fixed-size shared WebGL canvas's bottom-left sub-rect,
-    // then blit that sub-rect (top-down canvas rows GL_SIZE-h..GL_SIZE).
-    const { gl, buf } = res.ctx;
-    gl.viewport(0, 0, res.w, res.h);
-    gl.scissor(0, 0, res.w, res.h);
-    gl.clear(gl.COLOR_BUFFER_BIT);
-    gl.bindBuffer(gl.ARRAY_BUFFER, buf);
-
-    const { plateProg, plateLoc: L } = res.ctx;
-    gl.useProgram(plateProg);
-    gl.enableVertexAttribArray(L.aPos);
-    gl.vertexAttribPointer(L.aPos, 2, gl.FLOAT, false, 0, 0);
-    gl.activeTexture(gl.TEXTURE0);
-    gl.bindTexture(gl.TEXTURE_2D, res.tex);
-    gl.uniform2f(L.uTexel, 1 / res.w, 1 / res.h);
-    gl.uniform1f(L.uProgress, out ? 1 - v : v);
-    gl.uniform1f(L.uSeed, item.seed);
-    gl.uniform1f(L.uIsDark, res.isDark);
-    gl.uniform1f(L.uMode, out ? 1 : 0);
-    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
-
-    res.ctx2d.clearRect(0, 0, res.w, res.h);
-    res.ctx2d.drawImage(res.ctx.canvas, 0, GL_SIZE - res.h, res.w, res.h, 0, 0, res.w, res.h);
-  }
-
   function applyInk(item) {
     const v = item.vis;
-    // Crossing the phone breakpoint (resize, rotation) swaps renderers.
-    if (item.res && item.res.phone !== useCssInk()) releaseInk(item);
     if (v <= 0 || v >= 1) {
-      // Release before setState so a plate's image appears in the same frame
-      // its canvas leaves (no blank handoff).
       releaseInk(item);
       setState(item, v >= 1 ? "done" : "pending");
       return;
     }
     if (!item.res && !acquireInk(item)) {
-      // No WebGL (or plate image not decoded yet): snap instead of animating.
       setState(item, v >= 0.5 ? "done" : "pending");
       return;
     }
     const phase = phaseOf(item);
     setState(item, phase === "out" ? "evaporating" : "bleeding");
-    const minStep = item.res.canvas ? 0.004 : 0;
-    if (item.drawn.phase !== phase || Math.abs(item.drawn.vis - v) > minStep) {
-      drawInk(item);
-      item.drawn.vis = v;
-      item.drawn.phase = phase;
+    if (item.res.css && (item.drawn.vis !== v || item.drawn.phase !== phase)) {
+      paintCssInk(item);
     }
+    item.drawn.vis = v;
+    item.drawn.phase = phase;
   }
 
   // =========================================================================
-  // 3. RECYCLED POOL OF PRE-BAKED-NOISE SVG TEXT FILTERS (ZERO DOM CHURN)
+  // 3. BATCHED STAGE RENDERER — 0 DOM reads/writes, drawn once per RAF tick
   // =========================================================================
 
-  const SVG_NS = "http://www.w3.org/2000/svg";
-  let filterCounter = 0;
-  let sharedSvgDefs = null;
-  let grainDataUri = null;
-  const freeFilterPool = [];
+  const activeBlocks = [];
+  const activeTexts = [];
+  const activePlates = [];
 
+  function renderStages() {
+    if (!stages) return;
+    activeBlocks.length = 0;
+    activeTexts.length = 0;
+    activePlates.length = 0;
 
-  const GRAIN_TILE_PX = 440;
+    const vh = cachedVh || window.innerHeight;
+    const vw = cachedVw || window.innerWidth;
+    const scrollY = window.scrollY;
 
-  function buildPrebakedGrainUri() {
-    if (grainDataUri) return grainDataUri;
-    const N = 160;
-    const c = document.createElement("canvas");
-    c.width = N;
-    c.height = N;
-    const ctx = c.getContext("2d");
-    const imgData = ctx.createImageData(N, N);
-    const d = imgData.data;
-
-    function h2(ix, iy, p, salt) {
-      const x = ((ix % p) + p) % p;
-      const y = ((iy % p) + p) % p;
-      let n = Math.imul(x + salt, 374761393) + Math.imul(y + salt * 3, 668265263);
-      n = Math.imul(n ^ (n >>> 13), 1274126177);
-      return ((n ^ (n >>> 16)) >>> 0) / 4294967295;
+    for (let i = 0; i < items.length; i++) {
+      const item = items[i];
+      if (!item.res || !item.res.gl) continue;
+      const top = item.docTop - scrollY;
+      const bottom = item.docBottom - scrollY;
+      if (bottom < -32 || top > vh + 32) continue;
+      if (item.kind === "block") activeBlocks.push(item);
+      else if (item.kind === "text") activeTexts.push(item);
+      else activePlates.push(item);
     }
 
-    function periodicNoise(u, v, period, salt) {
-      const x = (u - Math.floor(u)) * period;
-      const y = (v - Math.floor(v)) * period;
-      const ix = Math.floor(x);
-      const iy = Math.floor(y);
-      const fx = x - ix;
-      const fy = y - iy;
-      const sx = fx * fx * (3 - 2 * fx);
-      const sy = fy * fy * (3 - 2 * fy);
-      const a = h2(ix, iy, period, salt);
-      const b = h2(ix + 1, iy, period, salt);
-      const c0 = h2(ix, iy + 1, period, salt);
-      const d0 = h2(ix + 1, iy + 1, period, salt);
-      return a + (b - a) * sx + (c0 + (d0 - c0) * sx - (a + (b - a) * sx)) * sy;
-    }
+    syncStageSizes();
 
-    for (let y = 0; y < N; y++) {
-      const v = y / N;
-      for (let x = 0; x < N; x++) {
-        const u = x / N;
-        const wx = (periodicNoise(u, v, 3, 5) - 0.5) * 0.14;
-        const wy = (periodicNoise(u, v, 3, 19) - 0.5) * 0.14;
-        const rx =
-          periodicNoise(u + wx, v + wy, 7, 11) * 0.5 +
-          periodicNoise(u + wx, v + wy, 15, 29) * 0.32 +
-          periodicNoise(u, v, 31, 61) * 0.18;
-        const gy =
-          periodicNoise(u + wy, v - wx, 9, 47) * 0.5 +
-          periodicNoise(u + wy, v - wx, 19, 71) * 0.32 +
-          periodicNoise(u, v, 37, 89) * 0.18;
-        const idx = (y * N + x) * 4;
-        d[idx] = Math.round(rx * 255);
-        d[idx + 1] = Math.round(gy * 255);
-        d[idx + 2] = 128;
-        d[idx + 3] = 255;
+    // ---- Background Stage: procedural card & header stock ----
+    const { bg } = stages;
+    if (activeBlocks.length > 0) {
+      setLayerVisible(bg, true);
+      const { gl, blockProg, blockLoc: L } = bg;
+      gl.clear(gl.COLOR_BUFFER_BIT);
+      gl.useProgram(blockProg);
+      gl.bindBuffer(gl.ARRAY_BUFFER, bg.quadBuf);
+      gl.enableVertexAttribArray(L.aUnit);
+      gl.vertexAttribPointer(L.aUnit, 2, gl.FLOAT, false, 0, 0);
+      gl.uniform2f(L.uView, vw, vh);
+      gl.uniform1f(L.uDpr, bg.dpr);
+      gl.activeTexture(gl.TEXTURE0);
+      gl.bindTexture(gl.TEXTURE_2D, bg.paperDarkTex);
+      gl.uniform1i(L.uPaperDark, 0);
+
+      for (let i = 0; i < activeBlocks.length; i++) {
+        const it = activeBlocks[i];
+        const x = it.docLeft;
+        const y = it.docTop - scrollY;
+        const out = phaseOf(it) === "out" ? 1 : 0;
+        gl.uniform4f(L.uQuad, x - 2, y - 2, it.w + 4, it.h + 4);
+        gl.uniform4f(L.uBox, x, y, it.w, it.h);
+        gl.uniform4f(L.uParams, it.vis, out, it.blockStyle, 0);
+        gl.uniform2f(L.uSeedOff, it.seedOff[0], it.seedOff[1]);
+        gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
       }
-    }
-    ctx.putImageData(imgData, 0, 0);
-    grainDataUri = c.toDataURL("image/png");
-    return grainDataUri;
-  }
-
-  function ensureFilterDefs() {
-    if (sharedSvgDefs) return sharedSvgDefs;
-    const svg = document.createElementNS(SVG_NS, "svg");
-    svg.setAttribute("aria-hidden", "true");
-    svg.setAttribute("width", "0");
-    svg.setAttribute("height", "0");
-    svg.style.cssText =
-      "position:fixed;width:0;height:0;overflow:hidden;pointer-events:none;";
-    const defs = document.createElementNS(SVG_NS, "defs");
-    svg.appendChild(defs);
-    document.body.appendChild(svg);
-    sharedSvgDefs = defs;
-    return defs;
-  }
-
-  function acquireTextInkFilter() {
-    if (freeFilterPool.length > 0) {
-      return freeFilterPool.pop();
-    }
-    const defs = ensureFilterDefs();
-    const idx = ++filterCounter;
-    const id = `press-ink-f-${idx}`;
-    const uri = buildPrebakedGrainUri();
-
-    const filter = document.createElementNS(SVG_NS, "filter");
-    filter.setAttribute("id", id);
-    filter.setAttribute("x", "-2%");
-    filter.setAttribute("y", "-7%");
-    filter.setAttribute("width", "104%");
-    filter.setAttribute("height", "114%");
-    filter.setAttribute("color-interpolation-filters", "sRGB");
-
-    const feImg = document.createElementNS(SVG_NS, "feImage");
-    feImg.setAttribute("href", uri);
-    // Large domain-warped grain, offset per filter so adjacent text blocks differ.
-    feImg.setAttribute("x", String(-((idx * 173) % GRAIN_TILE_PX)));
-    feImg.setAttribute("y", String(-((idx * 271) % GRAIN_TILE_PX)));
-    feImg.setAttribute("width", String(GRAIN_TILE_PX));
-    feImg.setAttribute("height", String(GRAIN_TILE_PX));
-    feImg.setAttribute("result", "tileSrc");
-
-    const tile = document.createElementNS(SVG_NS, "feTile");
-    tile.setAttribute("in", "tileSrc");
-    tile.setAttribute("result", "grain");
-
-    const disp = document.createElementNS(SVG_NS, "feDisplacementMap");
-    disp.setAttribute("in", "SourceGraphic");
-    disp.setAttribute("in2", "grain");
-    disp.setAttribute("scale", "0");
-    disp.setAttribute("xChannelSelector", "R");
-    disp.setAttribute("yChannelSelector", "G");
-    disp.setAttribute("result", "wicked");
-
-    const blur = document.createElementNS(SVG_NS, "feGaussianBlur");
-    blur.setAttribute("in", "wicked");
-    blur.setAttribute("stdDeviation", "0");
-    blur.setAttribute("result", "bled");
-
-    const transfer = document.createElementNS(SVG_NS, "feComponentTransfer");
-    transfer.setAttribute("in", "bled");
-
-    const fR = document.createElementNS(SVG_NS, "feFuncR");
-    const fG = document.createElementNS(SVG_NS, "feFuncG");
-    const fB = document.createElementNS(SVG_NS, "feFuncB");
-    const fA = document.createElementNS(SVG_NS, "feFuncA");
-
-    [fR, fG, fB, fA].forEach((fn) => {
-      fn.setAttribute("type", "linear");
-      fn.setAttribute("slope", "1");
-      fn.setAttribute("intercept", "0");
-      transfer.appendChild(fn);
-    });
-
-    filter.appendChild(feImg);
-    filter.appendChild(tile);
-    filter.appendChild(disp);
-    filter.appendChild(blur);
-    filter.appendChild(transfer);
-    defs.appendChild(filter);
-
-    const last = { key: -1, d: "", b: "", s: "", i: "", r: "" };
-
-    return {
-      id,
-      update(rawProgress, mode, isDark) {
-        const step = Math.round(rawProgress * 32);
-        const stateKey = (step << 2) | (mode === "in" ? 2 : 0) | (isDark ? 1 : 0);
-        if (stateKey === last.key) return;
-        last.key = stateKey;
-        const progress = step / 32;
-        let dispScale, blurStd, alphaSlope, alphaIntercept, rgbSlope;
-        if (mode === "in") {
-          const q = progress;
-          const inv = 1 - q;
-          dispScale = 6.2 * inv * inv;
-          blurStd = 2.5 * inv * (1 - q * 0.25);
-          alphaSlope = 1 + 1.85 * Math.pow(inv, 0.85);
-          alphaIntercept = -2.45 * Math.pow(inv, 1.35);
-          const wet = 4 * q * inv;
-          rgbSlope = isDark ? 1 + 0.14 * wet : 1 - 0.18 * wet;
-        } else {
-          const p = progress;
-          dispScale = 5.4 * Math.pow(p, 0.85);
-          blurStd = 1.85 * p;
-          const lighten = 1 - 0.32 * p;
-          alphaSlope = (1 + 2.0 * Math.pow(p, 0.75)) * lighten;
-          alphaIntercept = -2.65 * Math.pow(p, 1.15);
-          rgbSlope = isDark ? 1 - 0.15 * p : 1 + 0.12 * p;
-        }
-
-        const dStr = dispScale < 0.18 ? "0" : dispScale.toFixed(1);
-        const bStr = blurStd < 0.12 ? "0" : blurStd.toFixed(1);
-        const sStr = alphaSlope.toFixed(2);
-        const iStr = alphaIntercept.toFixed(2);
-        const rQuant = Math.round(rgbSlope * 32) / 32;
-        const rStr = Math.abs(rQuant - 1) < 0.02 ? "1" : rQuant.toFixed(2);
-
-        if (dStr !== last.d) { disp.setAttribute("scale", dStr); last.d = dStr; }
-        if (bStr !== last.b) { blur.setAttribute("stdDeviation", bStr); last.b = bStr; }
-        if (sStr !== last.s) { fA.setAttribute("slope", sStr); last.s = sStr; }
-        if (iStr !== last.i) { fA.setAttribute("intercept", iStr); last.i = iStr; }
-        if (rStr !== last.r) {
-          fR.setAttribute("slope", rStr);
-          fG.setAttribute("slope", rStr);
-          fB.setAttribute("slope", rStr);
-          last.r = rStr;
-        }
-      },
-      release() {
-        freeFilterPool.push(this);
-      },
-    };
-  }
-
-  // =========================================================================
-  // 3b. NON-REPEATING DUAL-FIELD INK ATLAS — blocks, logo, Safari text, phones
-  // =========================================================================
-  // Two independent domain-warped fibrous rank fields (Field A and Field B) are
-  // thresholded across K-1 steps and packed into ONE 8-bit indexed-alpha PNG
-  // sprite atlas (stored zlib blocks: zero deflate overhead, 1 byte/texel,
-  // 1 decode). Every masked element wears only 2 `no-repeat` layers pointing to
-  // that single image, each scaled to cover the whole element with per-seed
-  // crop slack. Neither blots nor dry holes ever tile across wide headers or
-  // tall sheets, sibling cards get distinct intersections, and an ink step
-  // mutates only a 2-entry `mask-position` string (never `mask-image`).
-
-  let maskAtlasUrl = null;
-  let maskAtlasImg = null; // keeps the decoded atlas texture alive
-
-  let crcTable = null;
-  function crc32(buf, start, len) {
-    if (!crcTable) {
-      crcTable = new Uint32Array(256);
-      for (let i = 0; i < 256; i++) {
-        let c = i;
-        for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
-        crcTable[i] = c;
-      }
-    }
-    let c = 0xffffffff;
-    for (let i = start, end = start + len; i < end; i++) {
-      c = crcTable[(c ^ buf[i]) & 0xff] ^ (c >>> 8);
-    }
-    return (c ^ 0xffffffff) >>> 0;
-  }
-
-  // Wraps an W×H 8-bit alpha buffer in a standard indexed-alpha PNG (PLTE+tRNS)
-  // using uncompressed zlib stored blocks so startup pays zero deflate CPU.
-  function encodeAlphaPng(alpha, W, H) {
-    const rowLen = W + 1;
-    const rawLen = rowLen * H;
-    const maxBlk = 65535;
-    const numBlks = Math.ceil(rawLen / maxBlk);
-    const idatLen = 2 + rawLen + numBlks * 5 + 4;
-    const out = new Uint8Array(8 + 25 + 780 + 268 + 12 + idatLen + 12);
-    const dv = new DataView(out.buffer);
-    let p = 0;
-    out.set([137, 80, 78, 71, 13, 10, 26, 10], 0);
-    p = 8;
-
-    function writeChunk(type, len, fill) {
-      dv.setUint32(p, len);
-      for (let i = 0; i < 4; i++) out[p + 4 + i] = type.charCodeAt(i);
-      fill(p + 8);
-      dv.setUint32(p + 8 + len, crc32(out, p + 4, 4 + len));
-      p += 12 + len;
+      bg.dirty = true;
+    } else if (bg.dirty) {
+      bg.gl.clear(bg.gl.COLOR_BUFFER_BIT);
+      bg.dirty = false;
+      setLayerVisible(bg, false);
     }
 
-    writeChunk("IHDR", 13, (q) => {
-      dv.setUint32(q, W);
-      dv.setUint32(q + 4, H);
-      out[q + 8] = 8;
-      out[q + 9] = 3;
-    });
-    writeChunk("PLTE", 768, () => {});
-    writeChunk("tRNS", 256, (q) => {
-      for (let i = 0; i < 256; i++) out[q + i] = i;
-    });
-    writeChunk("IDAT", idatLen, (q) => {
-      out[q] = 0x78;
-      out[q + 1] = 0x01;
-      let wp = q + 2;
-      let s1 = 1;
-      let s2 = 0;
-      let rem = rawLen;
-      let row = 0;
-      let col = -1;
-      while (rem > 0) {
-        const blk = rem > maxBlk ? maxBlk : rem;
-        rem -= blk;
-        const nlen = ~blk & 0xffff;
-        out[wp] = rem === 0 ? 1 : 0;
-        out[wp + 1] = blk & 0xff;
-        out[wp + 2] = blk >>> 8;
-        out[wp + 3] = nlen & 0xff;
-        out[wp + 4] = nlen >>> 8;
-        wp += 5;
-        let left = blk;
-        while (left > 0) {
-          if (col === -1) {
-            out[wp++] = 0;
-            s2 = (s2 + s1) % 65521;
-            col = 0;
-            left--;
+    // ---- Foreground Stage: paper-veiled type + woodcut plates + mark ----
+    const { fg } = stages;
+    if (activeTexts.length > 0 || activePlates.length > 0) {
+      setLayerVisible(fg, true);
+      const { gl } = fg;
+      gl.clear(gl.COLOR_BUFFER_BIT);
+      gl.bindBuffer(gl.ARRAY_BUFFER, fg.quadBuf);
+
+      if (activeTexts.length > 0) {
+        const L = fg.textLoc;
+        gl.useProgram(fg.textProg);
+        gl.enableVertexAttribArray(L.aUnit);
+        gl.vertexAttribPointer(L.aUnit, 2, gl.FLOAT, false, 0, 0);
+        gl.uniform2f(L.uView, vw, vh);
+        gl.uniform1f(L.uDpr, fg.dpr);
+        gl.uniform1f(L.uScrollY, scrollY);
+        gl.uniform1f(L.uPageW, cachedPageW || vw);
+        gl.activeTexture(gl.TEXTURE0);
+        gl.bindTexture(gl.TEXTURE_2D, fg.paperLightTex);
+        gl.uniform1i(L.uPaperLight, 0);
+        gl.activeTexture(gl.TEXTURE1);
+        gl.bindTexture(gl.TEXTURE_2D, fg.paperDarkTex);
+        gl.uniform1i(L.uPaperDark, 1);
+
+        for (let i = 0; i < activeTexts.length; i++) {
+          const it = activeTexts[i];
+          const x = it.docLeft;
+          const y = it.docTop - scrollY;
+          const out = phaseOf(it) === "out" ? 1 : 0;
+          const pb = it.parentBlock;
+          gl.uniform4f(L.uQuad, x - 8, y - 8, it.w + 16, it.h + 16);
+          gl.uniform4f(L.uBox, x, y, it.w, it.h);
+          gl.uniform2f(L.uSeedOff, it.seedOff[0], it.seedOff[1]);
+          if (pb) {
+            const pOut = phaseOf(pb) === "out" ? 1 : 0;
+            gl.uniform4f(L.uParams, it.vis, out, pb.blockStyle, 1);
+            gl.uniform4f(L.uParentBox, pb.docLeft, pb.docTop - scrollY, pb.w, pb.h);
+            gl.uniform4f(L.uParentState, pb.vis, pOut, pb.seedOff[0], pb.seedOff[1]);
           } else {
-            const run = Math.min(left, W - col);
-            const srcOff = row * W + col;
-            out.set(alpha.subarray(srcOff, srcOff + run), wp);
-            for (let i = 0; i < run; ) {
-              const sub = Math.min(run - i, 3800);
-              for (let j = 0; j < sub; j++) {
-                s1 += out[wp + i + j];
-                s2 += s1;
-              }
-              s1 %= 65521;
-              s2 %= 65521;
-              i += sub;
-            }
-            wp += run;
-            col += run;
-            left -= run;
-            if (col === W) {
-              col = -1;
-              row++;
-            }
+            gl.uniform4f(L.uParams, it.vis, out, 0, 0);
+            gl.uniform4f(L.uParentBox, 0, 0, 1, 1);
+            gl.uniform4f(L.uParentState, 1, 0, 0, 0);
           }
+          gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
         }
       }
-      dv.setUint32(wp, ((s2 << 16) | s1) >>> 0);
-    });
-    writeChunk("IEND", 0, () => {});
-    return new Blob([out], { type: "image/png" });
-  }
 
-  function quantizeRanks(ranks) {
-    const out = new Uint8Array(ranks.length);
-    for (let i = 0; i < ranks.length; i++) out[i] = Math.round(ranks[i] * 255);
-    return out;
-  }
+      if (activePlates.length > 0) {
+        const L = fg.plateLoc;
+        gl.useProgram(fg.plateProg);
+        gl.enableVertexAttribArray(L.aUnit);
+        gl.vertexAttribPointer(L.aUnit, 2, gl.FLOAT, false, 0, 0);
+        gl.uniform2f(L.uView, vw, vh);
+        gl.activeTexture(gl.TEXTURE0);
+        gl.uniform1i(L.uTex, 0);
 
-  function buildMaskAtlas() {
-    if (typeof Blob !== "function" || !window.URL || !URL.createObjectURL) {
-      return Promise.resolve(null);
+        for (let i = 0; i < activePlates.length; i++) {
+          const it = activePlates[i];
+          const res = it.res;
+          const x = it.docLeft;
+          const y = it.docTop - scrollY;
+          const out = phaseOf(it) === "out";
+          const pw = Math.max(64, it.w * fg.dpr);
+          const ph = Math.max(64, it.h * fg.dpr);
+          gl.bindTexture(gl.TEXTURE_2D, res.tex);
+          gl.uniform4f(L.uQuad, x, y, it.w, it.h);
+          gl.uniform2f(L.uTexel, 1 / pw, 1 / ph);
+          gl.uniform4f(L.uParams, out ? 1 - it.vis : it.vis, out ? 1 : 0, res.isDark, res.isCircle);
+          gl.uniform2f(L.uSeedOff, it.seedOff[0], it.seedOff[1]);
+          gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+        }
+      }
+      fg.dirty = true;
+    } else if (fg.dirty) {
+      fg.gl.clear(fg.gl.COLOR_BUFFER_BIT);
+      fg.dirty = false;
+      setLayerVisible(fg, false);
     }
-    try {
-      const A = M.ATLAS;
-      const N = A.inner;
-      const CELL = A.cell;
-      const PAD = A.pad;
-      const W = A.cols * CELL;
-      const H = A.rows * CELL;
-      const fields = [quantizeRanks(M.maskField(N, 5)), quantizeRanks(M.maskField(N, 23))];
-      const lut = new Uint8Array(A.K * 256);
-      for (let k = 1; k < A.K; k++) {
-        const q = k / A.K;
-        const off = k << 8;
-        for (let r = 0; r < 256; r++) {
-          lut[off | r] = Math.round(255 * M.maskAlpha(r / 255, q, A.soft));
-        }
-      }
-      const alpha = new Uint8Array(W * H);
-      for (let f = 0; f < 2; f++) {
-        const src = fields[f];
-        const baseIdx = f * A.fieldBOffset;
-        for (let k = 1; k < A.K; k++) {
-          const idx = baseIdx + (k - 1);
-          const ox = (idx % A.cols) * CELL;
-          const oy = ((idx / A.cols) | 0) * CELL;
-          const lutOff = k << 8;
-          for (let y = 0; y < CELL; y++) {
-            const sy = Math.max(0, Math.min(N - 1, y - PAD)) * N;
-            const dst = (oy + y) * W + ox;
-            const leftVal = lut[lutOff | src[sy]];
-            for (let x = 0; x < PAD; x++) alpha[dst + x] = leftVal;
-            for (let x = 0; x < N; x++) alpha[dst + PAD + x] = lut[lutOff | src[sy + x]];
-            const rightVal = lut[lutOff | src[sy + N - 1]];
-            for (let x = PAD + N; x < CELL; x++) alpha[dst + x] = rightVal;
-          }
-        }
-      }
-      const url = URL.createObjectURL(encodeAlphaPng(alpha, W, H));
-      const img = new Image();
-      img.src = url;
-      maskAtlasImg = img;
-      return (img.decode ? img.decode() : Promise.resolve()).then(
-        () => url,
-        () => {
-          URL.revokeObjectURL(url);
-          maskAtlasImg = null;
-          return null;
-        }
-      );
-    } catch (_err) {
-      return Promise.resolve(null);
-    }
-  }
-
-  function installMaskSheet(url) {
-    const pair = `url("${url}"), url("${url}")`;
-    const sheet = document.createElement("style");
-    sheet.textContent =
-      `.ink-masked{-webkit-mask-image:${pair};mask-image:${pair};` +
-      "-webkit-mask-repeat:no-repeat,no-repeat;mask-repeat:no-repeat,no-repeat;" +
-      "-webkit-mask-composite:source-in,source-over;mask-composite:intersect,add;" +
-      "-webkit-mask-size:0 0;mask-size:0 0}";
-    document.head.appendChild(sheet);
-  }
-
-  function clearMask(el) {
-    el.classList.remove("ink-masked");
-    el.style[MASK_SIZE_PROP] = "";
-    el.style[MASK_POS_PROP] = "";
-  }
-
-  function isOnDarkStock(el) {
-    return Boolean(
-      el.closest(".plate-dark, .pillars-band, .rd-card, header.site-header")
-    );
   }
 
   // =========================================================================
@@ -930,22 +912,25 @@
     },
   }));
 
-  // Load intro: per-kind durations (~1.5x the old timed animations).
   const INTRO_MS = { text: 1400, block: 1300, plate: 1700, mark: 1700 };
-  // Plate click: evaporate from the current ink level, rest on blank paper,
-  // then bleed back in with the intro duration.
   const DEINK_MS = 900;
   const BLANK_HOLD_MS = 150;
-  // Navigation: on-screen content lifts to paper before the next page is
-  // fetched (liftPage), each item a little after the one above it.
   const LIFT_MS = 500;
   const LIFT_STAGGER_MS = 30;
   const LIFT_STAGGER_CAP_MS = 150;
   const LIFT_MAX_MS = 1500;
 
-  // Resolves once fonts are loaded and every plate image is decoded (a failed
-  // image counts as settled), or after capMs so a slow asset never leaves the
-  // page blank.
+  function loadPaperImg(src) {
+    const img = new Image();
+    img.src = src;
+    return (img.decode ? img.decode() : Promise.resolve()).then(
+      () => img,
+      () => null
+    );
+  }
+
+  // Resolves once fonts, paper stock textures, and plate images are decoded,
+  // or after capMs so a slow asset never leaves the page blank.
   function whenReady(capMs = 2500) {
     const imgs = Array.from(
       document.querySelectorAll(".ink-plate .ink-stage img, .ink-mark img")
@@ -959,26 +944,22 @@
         () => {}
       )
     );
-    // Dual-field mask atlas decodes here, not in the first ink frame. If it
-    // misses the cap it still lands later; until then phones fade and desktop blocks snap.
-    const masks = buildMaskAtlas().then((url) => {
-      maskAtlasUrl = url;
-      if (url) installMaskSheet(url);
-    });
+    const papers = Promise.all([
+      loadPaperImg("/textures/paper-light.webp").then((im) => { paperImgs.light = im; }),
+      loadPaperImg("/textures/paper-dark.webp").then((im) => { paperImgs.dark = im; }),
+    ]);
     const cap = new Promise((resolve) =>
       setTimeout(() => { timedOut = true; resolve(); }, capMs)
     );
-    return Promise.race([Promise.all([fonts, masks, ...plates]), cap]).then(() => ({
+    return Promise.race([Promise.all([fonts, papers, ...plates]), cap]).then(() => ({
       fontsLoaded: !document.fonts || document.fonts.status === "loaded",
       platesDecoded,
       platesTotal: imgs.length,
-      maskFrames: maskAtlasUrl ? M.ATLAS.K - 1 : 0,
+      proceduralGL: Boolean(getStages()),
       timedOut,
     }));
   }
 
-  // Inks `list` in from blank, staggered in list order; scroll position still
-  // caps how far each one goes (see introVis).
   function beginIntro(item, delay, from, outDur, hold) {
     item.intro = { elapsed: 0, delay, from, outDur, hold, dur: INTRO_MS[item.kind] };
   }
@@ -998,33 +979,27 @@
   }
 
   let layoutDirty = true;
+  let cachedVw = 0;
   let cachedVh = 0;
+  let cachedPageW = 0;
   let cachedPageH = 0;
   let resizeObs = null;
 
   // Batch-reads all element boxes in document space only when layout changes,
-  // so scroll frames run in pure arithmetic without forced synchronous layouts.
+  // so scroll and animation frames never trigger forced synchronous layout.
   function cacheLayout() {
+    cachedVw = window.innerWidth;
     cachedVh = window.innerHeight;
+    cachedPageW = docEl.clientWidth || cachedVw;
     const sy = window.scrollY;
     cachedPageH = docEl.scrollHeight;
     for (const item of items) {
       const r = item.box.getBoundingClientRect();
+      item.docLeft = r.left;
       item.docTop = r.top + sy;
       item.docBottom = r.bottom + sy;
       item.w = r.width;
       item.h = r.height;
-      if (
-        item.res &&
-        item.res.layout &&
-        (r.width > item.res.layout.coverW + 2 || r.height > item.res.layout.coverH + 2)
-      ) {
-        const layout = M.atlasLayout(r.width, r.height, item.kind, item.seed);
-        item.res.layout = layout;
-        item.res.maskEl.style[MASK_SIZE_PROP] = layout.size;
-        item.res.frame = -1;
-        item.drawn.vis = -1;
-      }
     }
     layoutDirty = false;
   }
@@ -1040,8 +1015,6 @@
       .map(({ item }) => item);
   }
 
-  // Updates every item's target ink level + phase from cached document offsets.
-  // Items more than half a viewport off screen snap to 0 and release resources.
   function measure() {
     if (layoutDirty) cacheLayout();
     const vh = cachedVh;
@@ -1057,7 +1030,7 @@
         continue;
       }
       if (item.w === 0 && item.h === 0) {
-        item.target = item.vis = 1; // not rendered (display: none)
+        item.target = item.vis = 1;
         applyInk(item);
         continue;
       }
@@ -1090,36 +1063,6 @@
     );
   }
 
-  // Phones paint each SVG text filter on the CPU. Keep only a few of those
-  // alive; the rest wait and then play in full instead of sharing one long
-  // frame and snapping to crisp. Desktop stays uncapped, including retina.
-  function textFilterLimit() {
-    const narrow = window.innerWidth <= 640;
-    const coarse = window.matchMedia("(pointer: coarse)").matches;
-    return narrow || coarse ? 4 : 12;
-  }
-
-  function liveTextFilters() {
-    let n = 0;
-    for (const item of items) if (item.kind === "text" && item.res) n++;
-    return n;
-  }
-
-  function textNeedsSlot(item, dt) {
-    if (useCssInk() || isWebKit) return false;
-    if (item.kind !== "text" || item.res || !item.intro) return false;
-    const elapsed = M.advanceElapsed(item.intro.elapsed, dt);
-    const vis = M.introVis(
-      elapsed - item.intro.delay,
-      item.intro.from,
-      item.intro.outDur,
-      item.intro.hold,
-      item.intro.dur,
-      item.target
-    );
-    return vis > 0 && vis < 1;
-  }
-
   let rafId = 0;
   let lastNow = 0;
   let measureQueued = false;
@@ -1132,25 +1075,20 @@
 
   function stepItem(item, dt) {
     let busy = false;
-    const waiting = textNeedsSlot(item, dt) && liveTextFilters() >= textFilterLimit();
     if (item.intro) {
-      if (waiting) {
-        busy = true;
-      } else {
-        item.intro.elapsed = M.advanceElapsed(item.intro.elapsed, dt);
-        const t = item.intro.elapsed - item.intro.delay;
-        const total = item.intro.outDur + item.intro.hold + item.intro.dur;
-        if (t >= total) {
-          if (item.intro.lift) {
-            item.held = true;
-            item.target = 0;
-          }
-          item.intro = null;
-          item.phaseOverride = null;
-        } else {
-          busy = true;
-          item.phaseOverride = t >= 0 && t < item.intro.outDur ? "out" : "in";
+      item.intro.elapsed = M.advanceElapsed(item.intro.elapsed, dt);
+      const t = item.intro.elapsed - item.intro.delay;
+      const total = item.intro.outDur + item.intro.hold + item.intro.dur;
+      if (t >= total) {
+        if (item.intro.lift) {
+          item.held = true;
+          item.target = 0;
         }
+        item.intro = null;
+        item.phaseOverride = null;
+      } else {
+        busy = true;
+        item.phaseOverride = t >= 0 && t < item.intro.outDur ? "out" : "in";
       }
     }
     const eff = introLevel(item);
@@ -1166,6 +1104,7 @@
 
   function tick(now) {
     rafId = 0;
+    const scrolled = measureQueued;
     if (measureQueued) {
       measureQueued = false;
       measure();
@@ -1173,13 +1112,12 @@
     const dt = lastNow ? Math.min(64, now - lastNow) : 16.7;
     lastNow = now;
 
-    const holding = [];
-    const waiting = [];
-    for (const item of items) (item.res ? holding : waiting).push(item);
-
     let busy = false;
-    for (const item of holding) if (stepItem(item, dt)) busy = true;
-    for (const item of waiting) if (stepItem(item, dt)) busy = true;
+    for (let i = 0; i < items.length; i++) {
+      if (stepItem(items[i], dt)) busy = true;
+    }
+
+    renderStages();
 
     if (lifting && items.every((item) => item.pinned || (item.vis === 0 && !item.intro))) {
       lifting();
@@ -1188,6 +1126,7 @@
     if (busy || measureQueued) {
       rafId = requestAnimationFrame(tick);
     } else {
+      if (scrolled) renderStages();
       lastNow = 0;
       dbg.idle = true;
     }
@@ -1222,6 +1161,10 @@
       box,
       pinned: Boolean(el.closest("header.site-header")),
       seed,
+      seedOff: M.seedOffset(seed),
+      blockStyle: kind === "block" ? blockStyleOf(box) : 0,
+      parentBlock: null,
+      docLeft: 0,
       docTop: 0,
       docBottom: 0,
       w: 0,
@@ -1234,8 +1177,27 @@
       res: null,
       state: null,
       drawn: { vis: -1, phase: "" },
-      held: false, // kept blank: lifted for navigation, or waiting for its intro
+      held: false,
     };
+  }
+
+  function linkParentBlocks(allItems) {
+    const blockByBox = new Map();
+    for (const item of allItems) {
+      if (item.kind === "block") blockByBox.set(item.box, item);
+    }
+    for (const item of allItems) {
+      if (item.kind !== "text") continue;
+      let node = item.el.parentElement;
+      item.parentBlock = null;
+      while (node && node !== document.body) {
+        if (blockByBox.has(node)) {
+          item.parentBlock = blockByBox.get(node);
+          break;
+        }
+        node = node.parentElement;
+      }
+    }
   }
 
   function buildItems(root) {
@@ -1253,21 +1215,20 @@
       if (el.querySelector("img")) list.push(makeItem(el, "mark", el, 4.2));
     });
     root.querySelectorAll(".ink-text, .ink-reveal").forEach((el, i) => {
-      list.push(makeItem(el, "text", el, i));
+      list.push(makeItem(el, "text", el, i * 5.7 + 1.9));
     });
     return list;
   }
 
   function startPress() {
-    const lite = useCssInk();
-    const ctx = lite ? null : getSharedGL();
+    const st = getStages();
+    uploadPaperTextures();
     items = buildItems(document);
+    linkParentBlocks(items);
     items.forEach((item) => {
       setState(item, "pending");
-      // Upload decoded plate textures now so the first ink frame doesn't stall.
-      if (ctx && isPlate(item)) {
-        const img = plateImg(item);
-        if (img && img.complete && img.naturalWidth > 0) getPlateTexture(ctx, img);
+      if (st && isPlate(item)) {
+        getImageTexture(st.fg, plateImg(item), false);
       }
     });
 
@@ -1287,7 +1248,6 @@
     dbg.ready = true;
   }
 
-  // Plate clicks and the re-ink button inside root (the page, or a new main).
   function wireContent(root) {
     const reinkBtn = root.querySelector("[data-reink-all]");
     if (reinkBtn) {
@@ -1305,21 +1265,13 @@
 
   // ---- Lift and print around a page swap (hooks for section 5) ----
 
-  let lifting = null; // resolves the page lift in progress
+  let lifting = null;
   let enterGen = 0;
 
-  // Order the old page's on-screen ink lifts in when you navigate away.
-  // `list` arrives sorted top to bottom, and each item starts lifting
-  // LIFT_STAGGER_MS after the one before it (capped at LIFT_STAGGER_CAP_MS).
-  // TODO(Joel): a taste call. Top-down reads like the press peeling the
-  // sheet; list.reverse() drains the page upward into the header; sorting by
-  // distance from the clicked link makes the ink retreat from your click.
   function liftOrder(list) {
     return list;
   }
 
-  // Lifts every unpinned item to blank paper; resolves when the page is
-  // blank, or after LIFT_MAX_MS so navigation never waits on a slow frame.
   function liftPage() {
     measure();
     const vh = cachedVh;
@@ -1364,9 +1316,6 @@
     });
   }
 
-  // Swaps the engine onto a new <main>. Runs in the same task as htmx's swap,
-  // so the new content is pending (hidden) before it can ever be painted;
-  // it prints once its images decode, like a first visit.
   function enterPage(main) {
     if (lifting) lifting();
     for (const item of items) {
@@ -1380,17 +1329,18 @@
       setState(item, "pending");
     });
     items = items.filter((item) => item.pinned).concat(fresh);
+    linkParentBlocks(items);
     layoutDirty = true;
     observeLayout(main);
+    renderStages();
     wireContent(main);
     const gen = ++enterGen;
     whenDecoded(main, 2500).then(() => {
       if (gen !== enterGen) return;
-      const ctx = useCssInk() ? null : getSharedGL();
+      const st = getStages();
       fresh.forEach((item) => {
         item.held = false;
-        const img = isPlate(item) && plateImg(item);
-        if (ctx && img && img.complete && img.naturalWidth > 0) getPlateTexture(ctx, img);
+        if (st && isPlate(item)) getImageTexture(st.fg, plateImg(item), false);
       });
       layoutDirty = true;
       measure();
@@ -1407,26 +1357,18 @@
   }
 
   function freePlateTexture(item) {
+    if (!stages) return;
     const img = plateImg(item);
-    const tex = sharedGL && img && sharedGL.texCache.get(img);
+    const tex = img && stages.fg.texCache.get(img);
     if (!tex) return;
-    sharedGL.gl.deleteTexture(tex);
-    sharedGL.texCache.delete(img);
+    stages.fg.gl.deleteTexture(tex);
+    stages.fg.texCache.delete(img);
   }
 
   // =========================================================================
   // 5. PAGE NAVIGATION — htmx swaps <main>; the header never leaves
   // =========================================================================
-  // Only links to the three pages carry hx-boost (in the markup), so PDFs,
-  // downloads and other links load normally. The ink engine registers
-  // hooks.leave (lift the old page; resolves on blank paper) and hooks.enter
-  // (called with the new <main> in the same task as the swap, so it is never
-  // painted un-inked). Snapshots are off (hx-history="false"): Back/Forward
-  // fetch the page fresh and run the same lift-and-print.
 
-  // Canonical route ("/", "/projects/", "/resume/") for a same-origin page
-  // link, else null. Self-contained: with ink off, press.js returns before
-  // any later const in this file is initialized.
   function routeOf(href) {
     let url;
     try {
@@ -1447,8 +1389,6 @@
     });
   }
 
-  // Detached video keeps downloading (and holding a connection) until it is
-  // garbage-collected; empty it as its page leaves.
   function stopMedia(root) {
     root.querySelectorAll("video, audio").forEach((media) => {
       media.pause();
@@ -1465,39 +1405,30 @@
     const body = document.body;
     let main = document.querySelector("main");
     let pendingPath = null;
-    let inflight = null; // the newest boosted request's XHR
+    let inflight = null;
     const leave = () => Promise.resolve(hooks.leave ? hooks.leave() : undefined);
 
-    // A fetch that never answers must still end: htmx:timeout falls back
-    // to a full page load below.
     window.htmx.config.timeout = 8000;
-    // Every swap opens at the top, so the browser must not replay a saved
-    // scroll position onto the page that is lifting away.
     if ("scrollRestoration" in history) history.scrollRestoration = "manual";
 
     body.addEventListener("htmx:beforeRequest", (evt) => {
       inflight = evt.detail.xhr;
     });
 
-    // A boosted page link: hold the request until the old page has lifted.
     body.addEventListener("htmx:confirm", (evt) => {
       const elt = evt.detail.elt;
       if (!(elt instanceof HTMLAnchorElement)) return;
       const route = routeOf(elt.href);
       if (!route) return;
       evt.preventDefault();
-      // One navigation at a time; the current page's own link does nothing.
       if (nav.busy || route === routeOf(location.href)) return;
       nav.busy = true;
       pendingPath = elt.href;
       leave().then(() => evt.detail.issueRequest(true));
     });
 
-    // Back/Forward (no snapshot to restore): lift, then fetch the page.
     body.addEventListener("htmx:historyCacheMiss", (evt) => {
       evt.preventDefault();
-      // A request still in flight would land after this one and push its
-      // own URL over the page Back shows; drop it.
       if (inflight && inflight.readyState !== 4) inflight.abort();
       inflight = null;
       nav.busy = true;
@@ -1519,11 +1450,7 @@
       main = next;
       nav.swaps += 1;
       syncNavCurrent();
-      // Land at the top before the new page is measured, so it prints from
-      // the top down (htmx's own show:window:top waits for settle).
       window.scrollTo({ top: 0, behavior: "instant" });
-      // Move focus to the new heading so screen readers announce the page,
-      // as a full load would.
       const heading = next.querySelector("h1") || next;
       if (!heading.hasAttribute("tabindex")) heading.setAttribute("tabindex", "-1");
       heading.focus({ preventScroll: true });
@@ -1534,8 +1461,6 @@
       nav.busy = false;
     });
 
-    // A failed fetch must never leave the visitor on blank paper: load the
-    // page the ordinary way.
     const fallback = () => {
       if (!nav.busy || !pendingPath) return;
       const url = new URL(pendingPath, location.href);
@@ -1548,7 +1473,6 @@
   }
 
   function boot() {
-    if (!useCssInk() && !isWebKit) buildPrebakedGrainUri();
     whenReady().then((gate) => {
       dbg.gate = gate;
       requestAnimationFrame(startPress);
