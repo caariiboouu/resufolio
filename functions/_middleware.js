@@ -86,11 +86,13 @@ export async function onRequest(context) {
       element(el) {
         const spec = el.getAttribute("data-cms-href");
         if (!spec) return;
-        const [prefix, key] = spec.includes(":") ? spec.split(":", 2) : ["", spec];
+        // "mailto:global.email" -> scheme "mailto:" (colon kept) + key "global.email"
+        const colon = spec.indexOf(":");
+        const scheme = colon === -1 ? "" : spec.slice(0, colon + 1);
+        const key = colon === -1 ? spec : spec.slice(colon + 1);
         const val = resolveKey(content, sectionMap, key);
         if (typeof val === "string" && val.trim()) {
-          const href = prefix ? `${prefix}${val.trim()}` : val.trim();
-          el.setAttribute("href", href);
+          el.setAttribute("href", scheme + val.trim());
         }
       },
     })
