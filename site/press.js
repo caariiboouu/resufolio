@@ -325,7 +325,7 @@
   // 2. INK ITEMS & RENDERERS — draw whatever ink level (vis) scroll dictates
   // =========================================================================
   // InkItem = { el, kind: "plate" | "block" | "text", box (element measured),
-  //   pinned, seed, vis, target, phase: "in" | "out", intro, res, state,
+  //   pinned, seed, vis, target, phase: "in" | "out", phaseOverride, intro, res, state,
   //   drawn: { vis, phase } }
   // 0 < vis < 1 holds a display canvas (plates, blocks) or a pooled SVG filter
   // (text); vis 0 and 1 release it and show nothing / the crisp element.
@@ -362,6 +362,8 @@
     };
   }
 
+  // The look being drawn: a running replay overrides the position-derived phase.
+  const phaseOf = (item) => item.phaseOverride || item.phase;
   const clampInt = (v, lo, hi) => Math.max(lo, Math.min(hi, Math.round(v)));
   const plateImg = (item) => item.el.querySelector(".ink-stage img");
 
@@ -442,7 +444,7 @@
   function drawInk(item) {
     const res = item.res;
     const v = item.vis;
-    const out = item.phase === "out";
+    const out = phaseOf(item) === "out";
 
     if (item.kind === "text") {
       res.filter.update(out ? 1 - v : v, out ? "out" : "in", res.isDark);
@@ -505,11 +507,12 @@
       setState(item, v >= 0.5 ? "done" : "pending");
       return;
     }
-    setState(item, item.phase === "out" ? "evaporating" : "bleeding");
-    if (item.drawn.vis !== v || item.drawn.phase !== item.phase) {
+    const phase = phaseOf(item);
+    setState(item, phase === "out" ? "evaporating" : "bleeding");
+    if (item.drawn.vis !== v || item.drawn.phase !== phase) {
       drawInk(item);
       item.drawn.vis = v;
-      item.drawn.phase = item.phase;
+      item.drawn.phase = phase;
     }
   }
 
@@ -732,6 +735,10 @@
 
   // Load intro: per-kind durations (~1.5x the old timed animations).
   const INTRO_MS = { text: 1400, block: 1300, plate: 1700 };
+  // Plate click: evaporate from the current ink level, rest on blank paper,
+  // then bleed back in with the intro duration.
+  const DEINK_MS = 900;
+  const BLANK_HOLD_MS = 150;
 
   // Resolves once fonts are loaded and every plate image is decoded (a failed
   // image counts as settled), or after capMs so a slow asset never leaves the
@@ -765,8 +772,19 @@
     list.forEach((item, i) => {
       item.vis = 0;
       applyInk(item);
-      item.intro = { start: now + i * staggerMs, dur: INTRO_MS[item.kind] };
+      item.intro = { start: now + i * staggerMs, from: 0, outDur: 0, hold: 0, dur: INTRO_MS[item.kind] };
     });
+    wake();
+  }
+
+  function replayInk(item) {
+    item.intro = {
+      start: performance.now(),
+      from: item.vis,
+      outDur: DEINK_MS,
+      hold: BLANK_HOLD_MS,
+      dur: INTRO_MS[item.kind],
+    };
     wake();
   }
 
@@ -811,8 +829,14 @@
   }
 
   function effectiveTarget(item, now) {
-    if (!item.intro) return item.target;
-    return Math.min(item.target, M.introClock(now - item.intro.start, item.intro.dur));
+    const intro = item.intro;
+    if (!intro) return item.target;
+    const t = now - intro.start;
+    if (t < intro.outDur) {
+      return Math.min(item.target, intro.from * (1 - M.introClock(t, intro.outDur)));
+    }
+    if (t < intro.outDur + intro.hold) return 0;
+    return Math.min(item.target, M.introClock(t - intro.outDur - intro.hold, intro.dur));
   }
 
   let rafId = 0;
@@ -836,16 +860,23 @@
 
     let busy = false;
     for (const item of items) {
-      if (item.intro) {
-        if (now - item.intro.start >= item.intro.dur) item.intro = null;
-        else busy = true;
+      const intro = item.intro;
+      if (intro) {
+        const t = now - intro.start;
+        if (t >= intro.outDur + intro.hold + intro.dur) {
+          item.intro = null;
+          item.phaseOverride = null;
+        } else {
+          busy = true;
+          item.phaseOverride = t < intro.outDur ? "out" : "in";
+        }
       }
       const eff = effectiveTarget(item, now);
       if (item.vis !== eff) {
-        item.vis = M.smoothToward(item.vis, eff, dt);
+        item.vis = item.intro ? eff : M.smoothToward(item.vis, eff, dt);
         applyInk(item);
         if (item.vis !== eff) busy = true;
-      } else if (item.res && item.drawn.phase !== item.phase) {
+      } else if (item.res && item.drawn.phase !== phaseOf(item)) {
         applyInk(item);
       }
     }
@@ -873,6 +904,7 @@
       vis: 0,
       target: 0,
       phase: "in",
+      phaseOverride: null,
       intro: null,
       res: null,
       state: null,
@@ -924,8 +956,7 @@
     }
     items.forEach((item) => {
       if (item.kind !== "plate") return;
-      item.box.title = "Click to re-ink plate";
-      item.box.addEventListener("click", () => startIntro([item], 0));
+      item.box.addEventListener("click", () => replayInk(item));
     });
 
     measure();

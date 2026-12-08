@@ -365,3 +365,40 @@ test("intro and scripted scroll have no long animation frames", async () => {
   assert.deepEqual(page.exceptions, []);
   await page.close();
 });
+
+// ---- Plate click: de-ink then re-ink, no tooltip ----
+
+test("plates have no tooltip", async () => {
+  const page = await openReady();
+  const titles = await page.eval(
+    `Array.from(document.querySelectorAll(".ink-plate, .ink-plate *")).filter((e) => e.hasAttribute("title")).length`
+  );
+  assert.equal(titles, 0);
+  await page.close();
+});
+
+test("plate click evaporates the plate, then bleeds it back in", async () => {
+  const page = await openReady();
+  const before = await snap(page);
+  const p = before.findIndex((i) => i.kind === "plate" && i.vis === 1 && i.top >= 0 && i.bottom <= VH);
+  assert.ok(p >= 0, "need a fully visible plate");
+  const n = before.slice(0, p).filter((i) => i.kind === "plate").length;
+  // Record the plate's ink state every frame from the click on (deduped).
+  await page.eval(`(() => {
+    const plate = document.querySelectorAll(".ink-plate")[${n}];
+    window.__seq = [];
+    (function loop() {
+      const s = plate.getAttribute("data-ink-state");
+      if (window.__seq[window.__seq.length - 1] !== s) window.__seq.push(s);
+      if (window.__seq.length < 10) requestAnimationFrame(loop);
+    })();
+    plate.querySelector(".ink-stage").click();
+  })()`);
+  await sleep(3000);
+  await settle(page);
+  const seq = await page.eval("window.__seq");
+  assert.deepEqual(seq, ["done", "evaporating", "pending", "bleeding", "done"]);
+  assert.equal((await snap(page))[p].vis, 1);
+  assert.deepEqual(page.exceptions, []);
+  await page.close();
+});
