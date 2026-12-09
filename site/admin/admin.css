@@ -61,6 +61,121 @@
   color: #f3c87d;
 }
 
+.mode-switch {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px;
+  border-radius: 999px;
+  border: 1px solid rgba(237, 229, 212, 0.24);
+  background: rgba(237, 229, 212, 0.05);
+}
+
+.mode-btn {
+  border: 0;
+  background: transparent;
+  color: var(--cream-muted);
+  font-family: var(--font-mono);
+  font-size: 0.66rem;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  padding: 0.2rem 0.58rem;
+  border-radius: 999px;
+  cursor: pointer;
+  transition: background-color 0.15s ease, color 0.15s ease;
+}
+
+.mode-btn:hover {
+  color: var(--cream-ink);
+}
+
+.mode-btn.is-active {
+  background: var(--teal);
+  color: #111;
+  font-weight: 600;
+}
+
+.ab-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 1rem;
+}
+
+.ab-card {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  padding: 1rem 1.15rem;
+  border-radius: 6px;
+  border: 1px solid var(--rule-strong);
+  background: #fffdf8;
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease, background-color 0.15s ease;
+}
+
+.ab-card:hover {
+  border-color: var(--ink);
+}
+
+.ab-card.is-active {
+  border-color: var(--teal-ink);
+  box-shadow: 0 0 0 2px rgba(37, 80, 71, 0.18);
+  background: rgba(84, 172, 155, 0.08);
+}
+
+.ab-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.ab-badge {
+  font-family: var(--font-mono);
+  font-size: 0.68rem;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--teal-ink);
+}
+
+.ab-card h3 {
+  margin: 0;
+  font-family: var(--font-serif);
+  font-size: 1.1rem;
+  font-weight: 500;
+  color: var(--ink);
+}
+
+.ab-card p {
+  margin: 0;
+  font-size: 0.85rem;
+  line-height: 1.5;
+  color: var(--ink-soft);
+}
+
+.ab-preview-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.75rem;
+  margin-top: 0.25rem;
+  font-family: var(--font-mono);
+  font-size: 0.74rem;
+}
+
+.ab-preview-row a {
+  color: var(--teal-ink);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+@media (max-width: 720px) {
+  .ab-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
 .admin-actions {
   display: flex;
   flex-wrap: wrap;

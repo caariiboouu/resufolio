@@ -27,6 +27,7 @@
     editorShell: document.getElementById("editorShell"),
     statusWrap: document.getElementById("statusWrap"),
     sourcePill: document.getElementById("sourcePill"),
+    headerModeSwitch: document.getElementById("headerModeSwitch"),
     dirtyPill: document.getElementById("dirtyPill"),
     headerActions: document.getElementById("headerActions"),
     publishBtn: document.getElementById("publishBtn"),
@@ -553,9 +554,85 @@
     );
   }
 
+  function currentPerfMode() {
+    const m = state.content && state.content.global && state.content.global.perfMode;
+    return m === "a" ? "a" : "b";
+  }
+
+  function syncModeSwitchUI() {
+    const mode = currentPerfMode();
+    if (els.headerModeSwitch) {
+      els.headerModeSwitch.querySelectorAll(".mode-btn").forEach((btn) => {
+        btn.classList.toggle("is-active", btn.dataset.mode === mode);
+      });
+    }
+    document.querySelectorAll(".ab-card[data-mode]").forEach((card) => {
+      card.classList.toggle("is-active", card.dataset.mode === mode);
+    });
+  }
+
+  function setPerfMode(mode) {
+    if (!state.content || !state.content.global) return;
+    if (mode !== "a" && mode !== "b") return;
+    if (currentPerfMode() === mode) return;
+    state.content.global.perfMode = mode;
+    markDirty(true);
+    syncModeSwitchUI();
+  }
+
   function renderGlobalPanel(root) {
     root.innerHTML = "";
     const g = state.content.global;
+    const mode = currentPerfMode();
+
+    const makeModeCard = (id, title, badge, desc) =>
+      h(
+        "button",
+        {
+          type: "button",
+          class: "ab-card" + (mode === id ? " is-active" : ""),
+          "data-mode": id,
+          onClick: () => setPerfMode(id),
+        },
+        [
+          h("div", { class: "ab-card-head" }, [
+            h("h3", { text: title }),
+            h("span", { class: "ab-badge", text: badge }),
+          ]),
+          h("p", { text: desc }),
+        ]
+      );
+
+    root.appendChild(
+      groupCard(
+        "Ink Engine Mode (A / B)",
+        "Switch live site renderer between current baseline and optimized pipeline",
+        [
+          h("div", { class: "ab-grid" }, [
+            makeModeCard(
+              "a",
+              "Mode A · Current",
+              "Baseline",
+              "Full-DPR (up to 2x) WebGL veil stage, 640px overbleed, per-fragment 6-10 octave analytical simplex noise, full-buffer clears, eager all-plate warmup."
+            ),
+            makeModeCard(
+              "b",
+              "Mode B · Proposed",
+              "Optimized",
+              "Pre-baked 512x512 seamless GPU noise atlas, 1x veil DPR (live DOM stays full Retina), scissor dirty-rect clears, redundant frame skipping, occluded-child culling, lazy idle plate warmup."
+            ),
+          ]),
+          h("div", { class: "ab-preview-row" }, [
+            h("span", { text: "Compare without publishing:" }),
+            h("a", { href: "/?perf=a", target: "_blank", rel: "noopener noreferrer", text: "Preview Mode A ↗" }),
+            h("a", { href: "/?perf=b", target: "_blank", rel: "noopener noreferrer", text: "Preview Mode B ↗" }),
+            h("a", { href: "/projects/?perf=b", target: "_blank", rel: "noopener noreferrer", text: "Projects B ↗" }),
+            h("a", { href: "/resume/?perf=b", target: "_blank", rel: "noopener noreferrer", text: "Resume B ↗" }),
+          ]),
+        ]
+      )
+    );
+
     root.appendChild(
       groupCard("Brand & Contact", "Shared across header, footer, and resume", [
         h("div", { class: "ed-grid-2" }, [
@@ -605,6 +682,7 @@
     markDirty(false);
     updateStatusPill();
     renderAllPanels();
+    syncModeSwitchUI();
   }
 
   async function publishChanges() {
@@ -657,6 +735,7 @@
       markDirty(false);
       updateStatusPill();
       renderAllPanels();
+      syncModeSwitchUI();
       showToast("Reverted to git default copy.");
     } catch (err) {
       showToast(err.message || "Reset failed", true);
@@ -712,6 +791,11 @@
     document.querySelectorAll(".tab-btn").forEach((btn) => {
       btn.addEventListener("click", () => switchTab(btn.dataset.tab));
     });
+    if (els.headerModeSwitch) {
+      els.headerModeSwitch.querySelectorAll(".mode-btn").forEach((btn) => {
+        btn.addEventListener("click", () => setPerfMode(btn.dataset.mode));
+      });
+    }
 
     els.publishBtn.addEventListener("click", publishChanges);
     els.resetBtn.addEventListener("click", resetToDefault);

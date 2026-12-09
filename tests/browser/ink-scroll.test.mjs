@@ -1046,3 +1046,24 @@ test("text segments inside copy blocks and resume jobs ink individually on scrol
   assert.deepEqual(resume.exceptions, []);
   await resume.close();
 });
+
+test("A/B ink modes switch cleanly via ?perf=a and ?perf=b", async () => {
+  const pageA = await browser.open("/?perf=a", { width: 800, height: 600, dpr: 2 });
+  await pageA.waitFor("window.__pressDebug && __pressDebug.ready", 8000);
+  await pageA.waitFor("__pressDebug.idle", 12000);
+  const perfA = await pageA.eval("__pressDebug.perf()");
+  assert.equal(perfA.mode, "a");
+  assert.equal(perfA.useAtlas, false);
+  assert.equal(perfA.canvasDpr, 2);
+  assert.deepEqual(pageA.exceptions, []);
+  await pageA.close();
+
+  const pageB = await openReady("/?perf=b", { width: 800, height: 600, dpr: 2 });
+  const perfB = await pageB.eval("__pressDebug.perf()");
+  assert.equal(perfB.mode, "b");
+  assert.equal(perfB.useAtlas, true);
+  assert.equal(perfB.canvasDpr, 1);
+  assert.ok(perfB.canvasMB < perfA.canvasMB * 0.4, `expected Mode B VRAM (${perfB.canvasMB}MB) << Mode A (${perfA.canvasMB}MB)`);
+  assert.deepEqual(pageB.exceptions, []);
+  await pageB.close();
+});

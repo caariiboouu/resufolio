@@ -64,6 +64,14 @@ export async function onRequest(context) {
   }
 
   const rewriter = new HTMLRewriter()
+    .on("html", {
+      element(el) {
+        const mode = content.global && content.global.perfMode;
+        if (mode === "a" || mode === "b") {
+          el.setAttribute("data-press-mode", mode);
+        }
+      },
+    })
     .on("[data-cms]", {
       element(el) {
         const key = el.getAttribute("data-cms");
