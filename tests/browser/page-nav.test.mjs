@@ -442,3 +442,51 @@ test("a swap moves focus to the new page heading", async () => {
     await page.close();
   }
 });
+
+test("navigating away from resume never flashes white paper-light divs", async () => {
+  const page = await openReady("/resume/");
+  const frames = [];
+  page.on("Page.screencastFrame", (p) => {
+    page.send("Page.screencastFrameAck", { sessionId: p.sessionId }).catch(() => {});
+    frames.push(p.data);
+  });
+  await page.send("Page.startScreencast", {
+    format: "png",
+    everyNthFrame: 1,
+    maxWidth: 640,
+    maxHeight: 450,
+  });
+  await click(page, 'header nav a[href="/"]');
+  await waitForSwap(page, "/");
+  await sleep(150);
+  await page.send("Page.stopScreencast");
+
+  const counts = await page.eval(`(async (b64List) => {
+    const out = [];
+    for (const b64 of b64List) {
+      const bm = await createImageBitmap(await (await fetch("data:image/png;base64," + b64)).blob());
+      const c = new OffscreenCanvas(bm.width, bm.height);
+      const ctx = c.getContext("2d");
+      ctx.drawImage(bm, 0, 0);
+      const d = ctx.getImageData(90, 65, 460, 370).data;
+      let light = 0;
+      for (let i = 0; i < d.length; i += 4) {
+        if (d[i] >= 239 && d[i + 1] >= 233 && d[i + 2] >= 220) light++;
+      }
+      out.push(light);
+    }
+    return out;
+  })(${JSON.stringify(frames)})`);
+
+  assert.ok(counts.length >= 6, `expected screencast frames, saw ${counts.length}`);
+  assert.ok(counts[0] > 40000, `expected initial resume sheet pixels, saw ${counts[0]}`);
+  const flashes = [];
+  for (let i = 1; i < counts.length; i++) {
+    if (counts[i] > counts[i - 1] + 80) {
+      flashes.push([i, counts[i - 1], counts[i]]);
+    }
+  }
+  assert.deepEqual(flashes, [], `white resume div flashed back during lift: ${JSON.stringify(flashes)}`);
+  assert.deepEqual(page.exceptions, []);
+  await page.close();
+});

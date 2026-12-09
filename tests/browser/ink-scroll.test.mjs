@@ -839,3 +839,67 @@ test("horizontal divider rules and hr elements animate with ink", async () => {
   assert.deepEqual(resume.exceptions, []);
   await resume.close();
 });
+
+test("WebGL stage renders 360px overbleed margins above and below the viewport", async () => {
+  const KEEP_BUF = `(() => {
+    const orig = HTMLCanvasElement.prototype.getContext;
+    HTMLCanvasElement.prototype.getContext = function (type, attrs) {
+      if (type === "webgl" && attrs) attrs = Object.assign({}, attrs, { preserveDrawingBuffer: true });
+      return orig.call(this, type, attrs);
+    };
+  })()`;
+  const page = await openReady("/", { preload: KEEP_BUF });
+  const stageGeom = await page.eval(`(() => {
+    const c = document.querySelector("canvas.press-gl");
+    const r = c.getBoundingClientRect();
+    return { top: r.top, bottom: r.bottom, vh: window.innerHeight };
+  })()`);
+  assert.equal(stageGeom.top, -360, "stage extends 360px above top of viewport");
+  assert.equal(stageGeom.bottom, stageGeom.vh + 360, "stage extends 360px below bottom of viewport");
+
+  // 1. Park a dark plate straddling the BOTTOM edge (top = VH - 70, bottom > VH + 200)
+  const items = await snap(page);
+  const darkIdx = items.findIndex((i) => i.kind === "block" && !i.pinned && i.bottom - i.top > 320);
+  assert.ok(darkIdx >= 0, "need a tall card block");
+  await page.scrollTo(items[darkIdx].top - (VH - 70));
+  await settle(page);
+
+  const bottomBleedAlpha = await page.eval(`(() => {
+    const c = document.querySelector("canvas.press-gl");
+    const dpr = c.width / c.clientWidth;
+    const oc = new OffscreenCanvas(c.width, c.height);
+    const ctx = oc.getContext("2d");
+    ctx.drawImage(c, 0, 0);
+    // Sample a row 110px BELOW window.innerHeight inside the bottom overbleed margin
+    const rowY = Math.round((360 + window.innerHeight + 110) * dpr);
+    const d = ctx.getImageData(Math.round(c.width * 0.25), rowY, Math.round(c.width * 0.5), 1).data;
+    let veiled = 0;
+    for (let i = 3; i < d.length; i += 4) if (d[i] > 180) veiled++;
+    return veiled;
+  })()`);
+  assert.ok(bottomBleedAlpha > 100, `expected active paper veil below viewport, saw ${bottomBleedAlpha} px`);
+
+  // 2. Park the same dark plate straddling the TOP edge (bottom = +45, top < -200)
+  const cur = (await snap(page))[darkIdx];
+  const scrollNow = await page.eval("window.scrollY");
+  await page.scrollTo(scrollNow + (cur.bottom - 45));
+  await settle(page);
+
+  const topBleedAlpha = await page.eval(`(() => {
+    const c = document.querySelector("canvas.press-gl");
+    const dpr = c.width / c.clientWidth;
+    const oc = new OffscreenCanvas(c.width, c.height);
+    const ctx = oc.getContext("2d");
+    ctx.drawImage(c, 0, 0);
+    // Sample a row 110px ABOVE viewport y=0 inside the top overbleed margin
+    const rowY = Math.round((360 - 110) * dpr);
+    const d = ctx.getImageData(Math.round(c.width * 0.25), rowY, Math.round(c.width * 0.5), 1).data;
+    let veiled = 0;
+    for (let i = 3; i < d.length; i += 4) if (d[i] > 180) veiled++;
+    return veiled;
+  })()`);
+  assert.ok(topBleedAlpha > 100, `expected active paper veil above viewport, saw ${topBleedAlpha} px`);
+
+  assert.deepEqual(page.exceptions, []);
+  await page.close();
+});

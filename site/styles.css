@@ -450,13 +450,17 @@ canvas.ink-bg-canvas {
 }
 
 /* Procedural WebGL viewport stage: unveils live DOM blocks, woodcut plates,
-   mark, and typography through analytical simplex paper & stock veils so the
-   settled DOM never swaps or shifts on animation start/stop. */
+   mark, rules, and typography through analytical simplex paper & stock veils.
+   Extends 360px above top:0 and 360px below 100lvh so iOS Safari's translucent
+   bars, dynamic URL bar, and rubber-band overscroll never show a cutoff edge. */
 canvas.press-gl {
   position: fixed;
-  inset: 0;
+  left: 0;
+  right: 0;
+  top: -360px;
   width: 100%;
-  height: 100%;
+  height: calc(100vh + 720px);
+  height: calc(100lvh + 720px);
   display: block;
   pointer-events: none;
   z-index: 30;
@@ -468,6 +472,8 @@ canvas.press-gl {
 .press-boot .ink-reveal,
 .press-boot .ink-plate .ink-stage img,
 .press-boot .ink-mark img,
+.press-boot .project > video,
+.press-boot .project > .project-still,
 .press-boot hr,
 .press-boot .ink-rule,
 .press-boot footer.site-footer::before,
@@ -475,6 +481,8 @@ canvas.press-gl {
 .press-boot .page-header::after,
 .press-boot .resume-header::after,
 .press-ready .ink-bg[data-ink-bg="pending"],
+.press-ready .project:has(> .ink-bg[data-ink-bg="pending"]) > video,
+.press-ready .project:has(> .ink-bg[data-ink-bg="pending"]) > .project-still,
 .press-ready .ink-plate[data-ink-state="pending"] .ink-stage img,
 .press-ready .ink-mark[data-ink-state="pending"] img,
 .press-ready .ink-text[data-ink-text="pending"],
@@ -551,6 +559,8 @@ canvas.press-gl {
   .press-boot .ink-reveal,
   .press-boot .ink-plate .ink-stage img,
   .press-boot .ink-mark img,
+  .press-boot .project > video,
+  .press-boot .project > .project-still,
   .press-boot hr,
   .press-boot .ink-rule,
   .press-boot footer.site-footer::before,
@@ -558,6 +568,8 @@ canvas.press-gl {
   .press-boot .page-header::after,
   .press-boot .resume-header::after,
   .press-ready .ink-bg,
+  .press-ready .project > video,
+  .press-ready .project > .project-still,
   .press-ready .ink-text,
   .press-ready .ink-reveal,
   .press-ready hr,
