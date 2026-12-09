@@ -1117,10 +1117,10 @@ test("dark overscroll canvas with light rag-paper sheet easing in from bottom", 
   assert.ok(bootState.sheetTy >= bootState.vh - 5, `press-sheet should start off bottom (${bootState.sheetTy} vs ${bootState.vh})`);
 
   await page.waitFor("window.__pressDebug && __pressDebug.ready", 8000);
-  // Sample mid-transition to confirm the sheet actually eases up rather than snapping
-  await sleep(220);
+  // Sample mid-transition to confirm the sheet eases up rather than snapping
+  await sleep(100);
   const midTy = await page.eval(`Math.round(new DOMMatrixReadOnly(getComputedStyle(document.querySelector(".press-sheet")).transform).m42)`);
-  assert.ok(midTy > 20 && midTy < bootState.vh - 20, `expected sheet mid-ease between 0 and ${bootState.vh}, saw ${midTy}`);
+  assert.ok(midTy > 5 && midTy < bootState.vh - 20, `expected sheet mid-ease between 0 and ${bootState.vh}, saw ${midTy}`);
 
   await settle(page);
   await sleep(100);

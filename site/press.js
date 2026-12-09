@@ -2261,7 +2261,7 @@
 
     layoutDirty = true;
     measure();
-    const sheetDelay = animateSheet ? 560 : 0;
+    const sheetDelay = animateSheet ? 260 : 0;
     startIntro(onScreenByTop(), 90, sheetDelay);
     scheduleVariantWarmup();
     navHooks.leave = liftPage;
