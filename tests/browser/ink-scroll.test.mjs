@@ -141,8 +141,8 @@ test("footer has 50vh bottom padding and animation stop shifts zero pixels", asy
       if (window.__nearStop) return 0;
       return _r((now) => {
         cb(now);
-        const on = window.__pressDebug.snapshot().filter((i) => i.top < innerHeight && i.bottom > 0 && i.target === 1);
-        if (on.some((i) => i.hasRes) && on.every((i) => i.vis >= 0.993)) {
+        const on = window.__pressDebug.snapshot().filter((i) => i.top < innerHeight && i.bottom > 0 && i.target > 0);
+        if (on.some((i) => i.hasRes) && on.every((i) => i.vis >= Math.min(i.target, 0.993))) {
           window.__nearStop = true;
         }
       });
@@ -1006,4 +1006,48 @@ test("block shadows stay veiled until inked and never overlap neighboring cards"
   assert.ok(maxLum < 60, `neighbor shadow veil smudged onto dark rd-card (max luminance ${maxLum})`);
   assert.deepEqual(proj.exceptions, []);
   await proj.close();
+});
+
+test("text segments inside copy blocks and resume jobs ink individually on scroll", async () => {
+  // 1. Homepage .spread-copy splits into eyebrow, heading, paragraphs, and tags/quote
+  const home = await openReady("/");
+  const segs = await home.eval(`(() => {
+    const copy = document.querySelector(".spread-copy");
+    return Array.from(copy.querySelectorAll(".ink-text")).map((el) => ({
+      tag: el.tagName,
+      top: Math.round(el.getBoundingClientRect().top + scrollY),
+    }));
+  })()`);
+  assert.ok(segs.length >= 4, `expected >=4 individual segments in .spread-copy, saw ${segs.length}`);
+  // Scroll so the first segment (eyebrow/h2) is well above the bottom band while the last segment is still below the viewport
+  await home.scrollTo(segs[0].top - (VH - 220));
+  await settle(home);
+  const splitStates = await home.eval(`(() => {
+    const copy = document.querySelector(".spread-copy");
+    const els = Array.from(copy.querySelectorAll(".ink-text"));
+    return {
+      first: els[0].getAttribute("data-ink-text"),
+      last: els[els.length - 1].getAttribute("data-ink-text"),
+    };
+  })()`);
+  assert.equal(splitStates.first, "done", "leading segment should finish inking before trailing segment");
+  assert.notEqual(splitStates.last, "done", "trailing segment should still be pending/bleeding independently");
+  assert.deepEqual(home.exceptions, []);
+  await home.close();
+
+  // 2. Resume jobs split into job-row, place, and individual <li> bullets
+  const resume = await openReady("/resume/");
+  const resSegs = await resume.eval(`(() => {
+    const job = document.querySelector(".resume-panel .job");
+    return {
+      group: job.classList.contains("ink-group"),
+      rule: job.getAttribute("data-ink-rule"),
+      items: Array.from(job.querySelectorAll(".ink-text")).map((el) => el.tagName),
+    };
+  })()`);
+  assert.equal(resSegs.group, true, "expanded job container becomes .ink-group");
+  assert.ok(resSegs.rule, "non-last job divider animates as a rule");
+  assert.ok(resSegs.items.filter((t) => t === "LI").length >= 3, `expected individual LI segments: ${JSON.stringify(resSegs.items)}`);
+  assert.deepEqual(resume.exceptions, []);
+  await resume.close();
 });

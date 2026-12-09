@@ -238,9 +238,9 @@
       vec2 docCss = vec2(stageCss.x, stageCss.y + uStageTop);
       vec2 local = docCss - uBox.xy;
 
-      vec2 bHalf = uBox.zw * 0.5 + vec2(3.0);
-      float dBox = sdRoundBox(local - uBox.zw * 0.5, bHalf, min(4.0, min(bHalf.x, bHalf.y)));
-      float feather = 1.0 - smoothstep(0.0, 4.5, dBox);
+      vec2 bHalf = uBox.zw * 0.5 + vec2(3.0, 1.0);
+      float dBox = sdRoundBox(local - uBox.zw * 0.5, bHalf, min(3.0, min(bHalf.x, bHalf.y)));
+      float feather = 1.0 - smoothstep(0.0, 2.5, dBox);
       if (feather <= 0.002) { gl_FragColor = vec4(0.0); return; }
 
       float T = 0.0;
@@ -876,7 +876,7 @@
         const y = it.docTop;
         const out = phaseOf(it) === "out" ? 1 : 0;
         const pb = it.parentBlock;
-        gl.uniform4f(L.uQuad, x - 8, y - 8, it.w + 16, it.h + 16);
+        gl.uniform4f(L.uQuad, x - 7, y - 5, it.w + 14, it.h + 10);
         gl.uniform4f(L.uBox, x, y, it.w, it.h);
         gl.uniform2f(L.uSeedOff, it.seedOff[0], it.seedOff[1]);
         const hasParent = Boolean(pb && pb.vis > 0);
@@ -1084,10 +1084,11 @@
   }
 
   function startIntro(list, staggerMs) {
+    const step = list.length > 1 ? Math.min(staggerMs, 950 / (list.length - 1)) : 0;
     list.forEach((item, i) => {
       item.vis = 0;
       applyInk(item);
-      beginIntro(item, i * staggerMs, 0, 0, 0);
+      beginIntro(item, i * step, 0, 0, 0);
     });
     wake();
   }
@@ -1240,6 +1241,15 @@
     }
     if (item.kind === "rule" && r.height > 0 && r.height < 2) {
       return { left: r.left, top: r.top, bottom: r.top + 2, width: r.width, height: 2 };
+    }
+    if (item.listMarkerPad > 0) {
+      return {
+        left: r.left - item.listMarkerPad,
+        top: r.top,
+        bottom: r.bottom,
+        width: r.width + item.listMarkerPad,
+        height: r.height,
+      };
     }
     return r;
   }
@@ -1454,6 +1464,12 @@
   function makeItem(el, kind, box, seed, ruleEdge = null, ruleThick = 0) {
     const variants = kind === "plate" ? parsePlateVariants(el, box) : null;
     if (variants) el.setAttribute("data-plate-variant", "0");
+    const listMarkerPad =
+      kind === "text" &&
+      el.tagName === "LI" &&
+      !(el.parentElement && el.parentElement.classList.contains("tag-list"))
+        ? 22
+        : 0;
     return {
       el,
       kind,
@@ -1466,6 +1482,7 @@
       parentBlock: null,
       ruleEdge,
       ruleThick,
+      listMarkerPad,
       variants,
       variantIdx: 0,
       pendingVariant: -1,
@@ -1507,6 +1524,27 @@
     }
   }
 
+  const ATOMIC_TEXT =
+    "header .ink-text, .btn-row, .resume-actions, .section-heading, .footer-inner, .colophon-note, .plate-label";
+
+  function collectTextSegments(el) {
+    if (el.matches(ATOMIC_TEXT)) return [el];
+    const tag = el.tagName;
+    if (tag !== "DIV" && tag !== "SECTION" && tag !== "ARTICLE") return [el];
+    const segs = [];
+    for (let child = el.firstElementChild; child; child = child.nextElementSibling) {
+      if (child.matches(".ink-bg, .ink-plate, .ink-mark, video, .project-still")) continue;
+      if ((child.tagName === "UL" || child.tagName === "OL") && !child.classList.contains("tag-list")) {
+        for (let li = child.firstElementChild; li; li = li.nextElementSibling) {
+          if (li.tagName === "LI") segs.push(li);
+        }
+      } else {
+        segs.push(child);
+      }
+    }
+    return segs.length > 1 ? segs : [el];
+  }
+
   function buildItems(root) {
     const list = [];
     root.querySelectorAll(".ink-bg").forEach((el, i) => {
@@ -1521,8 +1559,19 @@
     root.querySelectorAll(".ink-mark").forEach((el) => {
       if (el.querySelector("img")) list.push(makeItem(el, "mark", el, 4.2));
     });
-    root.querySelectorAll(".ink-text, .ink-reveal").forEach((el, i) => {
-      list.push(makeItem(el, "text", el, i * 5.7 + 1.9));
+    let textIdx = 0;
+    Array.from(root.querySelectorAll(".ink-text, .ink-reveal")).forEach((el) => {
+      const segs = collectTextSegments(el);
+      if (segs.length > 1) {
+        el.classList.remove("ink-text", "ink-reveal");
+        el.classList.add("ink-group");
+        for (let j = 0; j < segs.length; j++) {
+          segs[j].classList.add("ink-text");
+          list.push(makeItem(segs[j], "text", segs[j], textIdx++ * 5.7 + 1.9));
+        }
+      } else {
+        list.push(makeItem(el, "text", el, textIdx++ * 5.7 + 1.9));
+      }
     });
     const ruleGuard = ".ink-text, .ink-reveal, .ink-bg, .ink-plate, .ink-mark";
     root.querySelectorAll("hr, .ink-rule").forEach((el, i) => {
@@ -1539,6 +1588,9 @@
     });
     root.querySelectorAll(".resume-header").forEach((el, i) => {
       if (!el.matches(ruleGuard)) list.push(makeItem(el, "rule", el, i * 15.9 + 9.6, "bottom", 2));
+    });
+    root.querySelectorAll(".resume-panel .job:not(:last-child)").forEach((el, i) => {
+      if (!el.matches(ruleGuard)) list.push(makeItem(el, "rule", el, i * 17.3 + 11.2, "bottom", 1));
     });
     return list;
   }
@@ -1745,6 +1797,37 @@
     });
   }
 
+  function decodeCfEmail(hex) {
+    if (!hex || hex.length < 4 || hex.length % 2 !== 0 || !/^[0-9a-f]+$/i.test(hex)) {
+      return null;
+    }
+    const key = parseInt(hex.slice(0, 2), 16);
+    const bytes = new Uint8Array((hex.length - 2) / 2);
+    for (let i = 2, j = 0; i < hex.length; i += 2, j++) {
+      bytes[j] = parseInt(hex.slice(i, i + 2), 16) ^ key;
+    }
+    if (typeof TextDecoder === "function") {
+      return new TextDecoder("utf-8").decode(bytes);
+    }
+    return String.fromCharCode.apply(null, bytes);
+  }
+
+  function decodeCfEmails(root) {
+    if (!root || !root.querySelectorAll) return;
+    const prefix = "/cdn-cgi/l/email-protection#";
+    root.querySelectorAll('a[href*="/cdn-cgi/l/email-protection#"]').forEach((a) => {
+      const href = a.getAttribute("href") || "";
+      const idx = href.indexOf(prefix);
+      if (idx === -1) return;
+      const decoded = decodeCfEmail(href.slice(idx + prefix.length));
+      if (decoded) a.setAttribute("href", "mailto:" + decoded);
+    });
+    root.querySelectorAll("[data-cfemail]").forEach((el) => {
+      const decoded = decodeCfEmail(el.getAttribute("data-cfemail") || "");
+      if (decoded) el.replaceWith(document.createTextNode(decoded));
+    });
+  }
+
   function stopMedia(root) {
     root.querySelectorAll("video, audio").forEach((media) => {
       media.pause();
@@ -1755,6 +1838,7 @@
   }
 
   function installNav(hooks) {
+    decodeCfEmails(document);
     const debug = (window.__pressDebug = window.__pressDebug || {});
     const nav = (debug.nav = { busy: false, swaps: 0 });
     if (!window.htmx || !document.body) return;
@@ -1804,6 +1888,7 @@
       if (!next || next === main) return;
       stopMedia(main);
       main = next;
+      decodeCfEmails(next);
       nav.swaps += 1;
       syncNavCurrent();
       window.scrollTo({ top: 0, behavior: "instant" });

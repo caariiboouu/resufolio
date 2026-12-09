@@ -490,3 +490,35 @@ test("navigating away from resume never flashes white paper-light divs", async (
   assert.deepEqual(page.exceptions, []);
   await page.close();
 });
+
+test("Cloudflare-obfuscated emails decode after an htmx swap", async () => {
+  const page = await openReady("/");
+  await holdHxRequests(page, "*/projects/*", async (p) => {
+    const html = await (await fetch(p.request.url)).text();
+    const obf = html
+      .replaceAll('href="mailto:joel@cuthriell.com"', 'href="/cdn-cgi/l/email-protection#c5afaaa0a985a6b0b1adb7aca0a9a9eba6aaa8"')
+      .replaceAll(">joel@cuthriell.com<", '><span class="__cf_email__" data-cfemail="670d08020b270412130f150e020b0b4904080a">[email&#160;protected]</span><');
+    await page.send("Fetch.fulfillRequest", {
+      requestId: p.requestId,
+      responseCode: 200,
+      responseHeaders: [{ name: "content-type", value: "text/html; charset=utf-8" }],
+      body: Buffer.from(obf).toString("base64"),
+    }).catch(() => {});
+  });
+  await click(page, 'header nav a[href="/projects/"]');
+  await waitForSwap(page, "/projects/");
+  await page.waitFor("__pressDebug.idle", 8000);
+  const res = await page.eval(`(() => {
+    const links = Array.from(document.querySelectorAll('main a[data-cms="global.email"]'));
+    return {
+      hrefs: links.map((a) => a.getAttribute("href")),
+      texts: links.map((a) => a.textContent.trim()),
+      remainingCf: document.querySelectorAll("main [data-cfemail], main a[href*='email-protection']").length,
+    };
+  })()`);
+  assert.deepEqual(res.hrefs, ["mailto:joel@cuthriell.com"]);
+  assert.deepEqual(res.texts, ["joel@cuthriell.com"]);
+  assert.equal(res.remainingCf, 0);
+  assert.deepEqual(page.exceptions, []);
+  await page.close();
+});

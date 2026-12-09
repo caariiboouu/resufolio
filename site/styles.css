@@ -489,6 +489,7 @@ canvas.press-gl {
 .press-boot .plate-open::before,
 .press-boot .page-header::after,
 .press-boot .resume-header::after,
+.press-boot .resume-panel .job::after,
 .press-ready .ink-bg[data-ink-bg="pending"],
 .press-ready .project:has(> .ink-bg[data-ink-bg="pending"]) > video,
 .press-ready .project:has(> .ink-bg[data-ink-bg="pending"]) > .project-still,
@@ -501,7 +502,8 @@ canvas.press-gl {
 .press-ready footer.site-footer[data-ink-rule="pending"]::before,
 .press-ready .plate-open[data-ink-rule="pending"]::before,
 .press-ready .page-header[data-ink-rule="pending"]::after,
-.press-ready .resume-header[data-ink-rule="pending"]::after {
+.press-ready .resume-header[data-ink-rule="pending"]::after,
+.press-ready .resume-panel .job[data-ink-rule="pending"]::after {
   opacity: 0;
 }
 
@@ -527,7 +529,8 @@ canvas.press-gl {
 .press-ready footer.site-footer[data-ink-rule="done"]::before,
 .press-ready .plate-open[data-ink-rule="done"]::before,
 .press-ready .page-header[data-ink-rule="done"]::after,
-.press-ready .resume-header[data-ink-rule="done"]::after {
+.press-ready .resume-header[data-ink-rule="done"]::after,
+.press-ready .resume-panel .job[data-ink-rule="done"]::after {
   opacity: 1;
 }
 
@@ -542,7 +545,9 @@ canvas.press-gl {
 .press-ready .page-header[data-ink-rule="bleeding"]::after,
 .press-ready .page-header[data-ink-rule="evaporating"]::after,
 .press-ready .resume-header[data-ink-rule="bleeding"]::after,
-.press-ready .resume-header[data-ink-rule="evaporating"]::after {
+.press-ready .resume-header[data-ink-rule="evaporating"]::after,
+.press-ready .resume-panel .job[data-ink-rule="bleeding"]::after,
+.press-ready .resume-panel .job[data-ink-rule="evaporating"]::after {
   opacity: var(--rule-ink-op, 1);
 }
 
@@ -576,6 +581,7 @@ canvas.press-gl {
   .press-boot .plate-open::before,
   .press-boot .page-header::after,
   .press-boot .resume-header::after,
+  .press-boot .resume-panel .job::after,
   .press-ready .ink-bg,
   .press-ready .project > video,
   .press-ready .project > .project-still,
@@ -587,6 +593,7 @@ canvas.press-gl {
   .press-ready .plate-open::before,
   .press-ready .page-header::after,
   .press-ready .resume-header::after,
+  .press-ready .resume-panel .job::after,
   .press-ready .ink-plate[data-ink-state="pending"] .ink-stage img,
   .press-ready .ink-mark img,
   .press-ready .ink-plate[data-ink-state="css-pending"] .ink-stage img {
@@ -1048,7 +1055,8 @@ footer.site-footer::before {
   box-shadow: 0 10px 24px rgba(25, 22, 16, 0.12);
 }
 
-.rd-card > .ink-text {
+.rd-card > .ink-text,
+.rd-card > .ink-group {
   position: relative;
   z-index: 1;
 }
@@ -1100,7 +1108,8 @@ footer.site-footer::before {
 
 .project > video,
 .project > .project-still,
-.project > .ink-text {
+.project > .ink-text,
+.project > .ink-group {
   position: relative;
   z-index: 1;
 }
@@ -1175,7 +1184,8 @@ footer.site-footer::before {
   color: var(--ink-soft);
 }
 
-.project .ink-text p + p {
+.project .ink-text p + p,
+.project .ink-group p + p {
   margin-top: 0.85rem;
 }
 
@@ -1322,15 +1332,29 @@ footer.site-footer::before {
 }
 
 .resume-panel .job {
+  position: relative;
   margin-bottom: 1.75rem;
-  padding-bottom: 1.5rem;
-  border-bottom: 1px solid rgba(25, 25, 24, 0.08);
+  padding-bottom: calc(1.5rem + 1px);
+}
+
+.resume-panel .job::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 1px;
+  background: rgba(25, 25, 24, 0.08);
+  pointer-events: none;
 }
 
 .resume-panel .job:last-child {
   margin-bottom: 0;
   padding-bottom: 0;
-  border-bottom: none;
+}
+
+.resume-panel .job:last-child::after {
+  display: none;
 }
 
 .resume-panel .job-row {
@@ -1512,6 +1536,7 @@ footer.site-footer::before {
   .press-boot .plate-open::before,
   .press-boot .page-header::after,
   .press-boot .resume-header::after,
+  .press-boot .resume-panel .job::after,
   .press-ready .ink-bg,
   .press-ready .ink-text,
   .press-ready .ink-reveal,
@@ -1520,6 +1545,7 @@ footer.site-footer::before {
   .press-ready .plate-open::before,
   .press-ready .page-header::after,
   .press-ready .resume-header::after,
+  .press-ready .resume-panel .job::after,
   .press-ready .ink-plate .ink-stage img {
     opacity: 1 !important;
     filter: none !important;

@@ -175,13 +175,6 @@
         "body": "Integrated pricing APIs and refined a government-mandated cost estimator—adding interactive map search to turn a compliance requirement into a genuinely useful patient tool."
       },
       {
-        "video": "/videos/drive-reorganizer.mp4",
-        "featured": false,
-        "meta": "Python · Redis · Celery · Google Drive API",
-        "title": "Automated Drive Reorganizer",
-        "body": "Architected and built a background worker pipeline for TPC Studios to normalize and reorganize large client file archives around Google Drive’s structural limits."
-      },
-      {
         "video": "/videos/virtual-id-card.mp4",
         "featured": false,
         "meta": "Responsive Design · Before & After",
