@@ -16,11 +16,10 @@
 
   // Maps how far an element's edge has travelled through a band (0 = just
   // touching the screen edge, 1 = band fully crossed) to ink progress.
-  // This sets the feel of the scrub. Must satisfy: shapeBand(0) === 0,
-  // shapeBand(1) === 1, stays within [0, 1], never decreases.
+  // Quintic smootherstep (C² continuous) gives gentle ink entry & settle.
   function shapeBand(f) {
-    // TODO(Joel): choose the scrub curve. Linear placeholder for now.
-    return f;
+    const t = clamp01(f);
+    return t * t * t * (t * (t * 6 - 15) + 10);
   }
 
   // How inked an element should be for where it sits on screen.
@@ -48,16 +47,17 @@
 
   // Exponential ease of `current` toward `target` over dtMs, frame-rate
   // independent; snaps once within 0.002 so the RAF loop can go idle.
-  function smoothToward(current, target, dtMs, tauMs = 90) {
+  function smoothToward(current, target, dtMs, tauMs = 115) {
     if (dtMs <= 0) return current;
     const next = current + (target - current) * (1 - Math.exp(-dtMs / tauMs));
     return Math.abs(target - next) < 0.002 ? target : next;
   }
 
   // Intro progress for an element whose intro started elapsedMs ago.
+  // Quintic smootherstep gives weighted, unhurried ink bloom & evaporation.
   function introClock(elapsedMs, durationMs) {
     const t = clamp01(elapsedMs / durationMs);
-    return t * t * (3 - 2 * t);
+    return t * t * t * (t * (t * 6 - 15) + 10);
   }
 
   // A late frame may only move the intro this far. Wall-clock gaps used to

@@ -159,6 +159,7 @@
       }
 
       float B = 0.0;
+      float damp = 0.0;
       if (vis > 0.001) {
         vec2 p = local + uSeedOff * 3.7;
         float ang = fract(sin(dot(uSeedOff, vec2(12.9898, 78.233))) * 43758.5453) * 6.2831853;
@@ -184,24 +185,28 @@
                     + 0.35 * snoise(p * 0.145 + vec2(-8.7, 17.2));
 
         float f = 0.48 * macro + 0.27 * meso + rough * (0.16 * detail + 0.09 * fiber);
-        float field = clamp(0.5 + 0.55 * f, 0.04, 0.945);
+        float field = clamp(0.5 + 0.50 * f, 0.10, 0.87);
 
         vec2 halfB = uBox.zw * 0.5;
         vec2 normC = clamp((local - halfB) / max(halfB, vec2(1.0)), -1.15, 1.15);
         float edgeDist = clamp(length(normC) * 0.7071, 0.0, 1.15);
         float press = dot(normC, pressDir) * 0.16 + (edgeDist - 0.5) * 0.08;
         float bias = uParams.y > 0.5 ? -press : press;
-        float thresh = clamp(field + bias, 0.036, 0.952);
-        B = smoothstep(thresh - 0.024, thresh + 0.024, vis);
+        float thresh = clamp(field + bias, 0.11, 0.87);
+
+        // Dual-stage tonal gradation: soft capillary wash ahead of a richer ink core
+        float wash = smoothstep(thresh - 0.11, thresh + 0.095, vis);
+        float core = smoothstep(thresh - 0.042, thresh + 0.052, vis);
+        B = mix(wash, core, 0.50);
+        damp = wash * (1.0 - core);
       }
 
       float veilAlpha = (1.0 - B) * feather;
       if (veilAlpha <= 0.002) { gl_FragColor = vec4(0.0); return; }
 
       vec3 paper = sampleBodyPaper(docCss, uPageW, uPaperLight);
-      // Subtle wet capillary shadow along the active ink front
-      float rim = 4.0 * B * (1.0 - B);
-      paper *= (1.0 - 0.045 * rim);
+      // Warm wet-paper capillary halo along the graduating ink front
+      paper *= (1.0 - 0.075 * damp);
 
       gl_FragColor = vec4(paper * veilAlpha, veilAlpha);
     }
@@ -257,8 +262,11 @@
         float fiber = snoise(p * 0.22 + vec2(17.6, -6.1));
 
         float f = 0.47 * macro + 0.28 * meso + rough * (0.16 * detail + 0.09 * fiber);
-        float thresh = clamp(0.5 + 0.54 * f + sweep, 0.036, 0.952);
-        T = smoothstep(thresh - 0.024, thresh + 0.024, vis);
+        float thresh = clamp(0.5 + 0.50 * f + sweep, 0.11, 0.87);
+        // Graduated tonal bleed: faint graphite wash into deep saturated ink
+        float wash = smoothstep(thresh - 0.11, thresh + 0.095, vis);
+        float core = smoothstep(thresh - 0.040, thresh + 0.052, vis);
+        T = mix(wash, core, 0.48);
       }
 
       float veilAlpha = (1.0 - T) * feather;
@@ -332,17 +340,20 @@
                     + rough * snoise(vUv * 66.0 - uSeedOff * 0.07) * 0.20;
         float density = localDensity(vUv, 4.2);
         float slant = dot(vUv - vec2(0.5), pressDir) * 0.16;
-        float edge = 0.052;
 
         if (uParams.y > 0.5) {
           float p = 1.0 - vis;
           float radial = (0.5 - length(vUv - vec2(0.5))) * 0.14 - slant;
-          float t = clamp(mix(0.11, 0.78, density) + radial + 0.22 * grain, 0.07, 0.92);
-          reveal = 1.0 - smoothstep(t - edge, t + edge, p);
+          float t = clamp(mix(0.14, 0.76, density) + radial + 0.20 * grain, 0.11, 0.84);
+          float wash = 1.0 - smoothstep(t - 0.11, t + 0.11, p);
+          float core = 1.0 - smoothstep(t - 0.045, t + 0.055, p);
+          reveal = mix(wash, core, 0.46);
         } else {
           float radial = length(vUv - vec2(0.5)) * 0.16 + slant;
-          float thresh = clamp(mix(0.68, 0.09, density) + radial + 0.22 * grain, 0.04, 0.91);
-          reveal = smoothstep(thresh - edge, thresh + edge, vis);
+          float thresh = clamp(mix(0.66, 0.12, density) + radial + 0.20 * grain, 0.11, 0.84);
+          float wash = smoothstep(thresh - 0.11, thresh + 0.11, vis);
+          float core = smoothstep(thresh - 0.045, thresh + 0.055, vis);
+          reveal = mix(wash, core, 0.46);
         }
       }
 
