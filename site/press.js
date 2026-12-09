@@ -134,9 +134,9 @@
     uniform float uDpr;
     uniform float uStageTop;
     uniform float uPageW;
-    uniform vec4 uBox;    // block border-box (left, docTop, width, height) in doc CSS px
-    uniform vec4 uQuad;   // padded quad covering border-box + shadow margin in doc CSS px
-    uniform vec4 uParams; // (vis, isOut, style, isFullBleed)
+    uniform vec4 uBox;      // block border-box (left, docTop, width, height) in doc CSS px
+    uniform vec4 uMaskQuad; // unclamped shadow quad covering border-box + shadow margin
+    uniform vec4 uParams;   // (vis, isOut, style, isFullBleed)
     uniform vec2 uSeedOff;
     uniform sampler2D uPaperLight;
 
@@ -148,15 +148,18 @@
       vec2 docCss = vec2(stageCss.x, stageCss.y + uStageTop);
       vec2 local = docCss - uBox.xy;
 
-      // Soft feather only at the outer perimeter of the padded shadow quad
+      // Soft feather only at the outer perimeter of the unclamped shadow quad
       float feather = 1.0;
       if (uParams.w < 0.5) {
-        vec2 qLocal = docCss - uQuad.xy;
-        vec2 qHalf = uQuad.zw * 0.5;
+        vec2 qLocal = docCss - uMaskQuad.xy;
+        vec2 qHalf = uMaskQuad.zw * 0.5;
         float dQuad = sdRoundBox(qLocal - qHalf, qHalf - vec2(4.5), 14.0);
         feather = 1.0 - smoothstep(0.0, 4.5, dQuad);
         if (feather <= 0.002) { gl_FragColor = vec4(0.0); return; }
       }
+
+      vec2 halfB = uBox.zw * 0.5;
+      float dBox = sdRoundBox(local - halfB, halfB, min(10.0, min(halfB.x, halfB.y)));
 
       float B = 0.0;
       float damp = 0.0;
@@ -187,11 +190,11 @@
         float f = 0.48 * macro + 0.27 * meso + rough * (0.16 * detail + 0.09 * fiber);
         float field = clamp(0.5 + 0.50 * f, 0.10, 0.87);
 
-        vec2 halfB = uBox.zw * 0.5;
         vec2 normC = clamp((local - halfB) / max(halfB, vec2(1.0)), -1.15, 1.15);
         float edgeDist = clamp(length(normC) * 0.7071, 0.0, 1.15);
+        float shadowOut = smoothstep(0.0, 44.0, dBox);
         float press = dot(normC, pressDir) * 0.16 + (edgeDist - 0.5) * 0.08;
-        float bias = uParams.y > 0.5 ? -press : press;
+        float bias = (uParams.y > 0.5 ? -press : press) + shadowOut * 0.10;
         float thresh = clamp(field + bias, 0.11, 0.87);
 
         // Dual-stage tonal gradation: soft capillary wash ahead of a richer ink core
@@ -205,8 +208,9 @@
       if (veilAlpha <= 0.002) { gl_FragColor = vec4(0.0); return; }
 
       vec3 paper = sampleBodyPaper(docCss, uPageW, uPaperLight);
-      // Warm wet-paper capillary halo along the graduating ink front
-      paper *= (1.0 - 0.075 * damp);
+      // Warm wet-paper capillary halo hugs the card body, never bare paper in the shadow margin
+      float inBox = 1.0 - smoothstep(-2.0, 6.0, dBox);
+      paper *= (1.0 - 0.075 * damp * inBox);
 
       gl_FragColor = vec4(paper * veilAlpha, veilAlpha);
     }
@@ -472,7 +476,7 @@
       texCache: new WeakMap(),
       blockProg,
       blockLoc: loc(blockProg, [
-        "uQuad", "uView", "uVertStageTop", "uStageTop", "uDpr", "uPageW",
+        "uQuad", "uMaskQuad", "uView", "uVertStageTop", "uStageTop", "uDpr", "uPageW",
         "uBox", "uParams", "uSeedOff", "uPaperLight",
       ]),
       textProg,
@@ -611,6 +615,7 @@
       gl.uniform1f(L.uDpr, 1);
       gl.uniform1f(L.uPageW, 128);
       gl.uniform4f(L.uQuad, 0, 0, 1, 1);
+      if (L.uMaskQuad) gl.uniform4f(L.uMaskQuad, 0, 0, 1, 1);
       if (L.uBox) gl.uniform4f(L.uBox, 0, 0, 1, 1);
       gl.uniform4f(L.uParams, 0.5, 0, 0, 0);
       gl.uniform2f(L.uSeedOff, 0, 0);
@@ -759,21 +764,74 @@
   const activeTexts = [];
   const activePlates = [];
   const activeBlocks = [];
+  const allBlocks = [];
+
+  function parseShadowPad(el, isHeader) {
+    if (isHeader) return { l: 0, t: 0, r: 0, b: 4 };
+    const raw = getComputedStyle(el).boxShadow;
+    if (!raw || raw === "none") return { l: 10, t: 6, r: 10, b: 20 };
+    const layers = [];
+    let depth = 0;
+    let start = 0;
+    for (let i = 0; i < raw.length; i++) {
+      const ch = raw[i];
+      if (ch === "(") depth++;
+      else if (ch === ")") depth = Math.max(0, depth - 1);
+      else if (ch === "," && depth === 0) {
+        layers.push(raw.slice(start, i));
+        start = i + 1;
+      }
+    }
+    layers.push(raw.slice(start));
+
+    let l = 6;
+    let t = 6;
+    let r = 6;
+    let b = 6;
+    for (let i = 0; i < layers.length; i++) {
+      const layer = layers[i].trim();
+      if (!layer || /\binset\b/i.test(layer)) continue;
+      const alphaMatch =
+        /rgba\([^,]+,[^,]+,[^,]+,\s*([0-9.]+)\s*\)/i.exec(layer) ||
+        /\/\s*([0-9.]+)(%?)\s*\)/i.exec(layer);
+      let alpha = 0.2;
+      if (alphaMatch) {
+        alpha = parseFloat(alphaMatch[1]);
+        if (alphaMatch[2] === "%") alpha /= 100;
+      }
+      const stripped = layer.replace(/[a-z-]+\([^)]*\)/gi, " ");
+      const nums = (stripped.match(/-?(?:\d+\.?\d*|\.\d+)px\b/g) || []).map(parseFloat);
+      const ox = nums[0] || 0;
+      const oy = nums[1] || 0;
+      const blur = Math.max(0, nums[2] || 0);
+      const spread = nums[3] || 0;
+      // Cover Gaussian tail out to < 0.5/255 sRGB + 4px for the outer 4.5px quad feather.
+      const k = Math.max(1.15, Math.min(1.5, 0.5 * Math.sqrt(2 * Math.log(Math.max(1, alpha * 85)))));
+      const reach = Math.ceil(blur * k) + spread + 4;
+      l = Math.max(l, Math.ceil(reach - ox));
+      r = Math.max(r, Math.ceil(reach + ox));
+      t = Math.max(t, Math.ceil(reach - oy));
+      b = Math.max(b, Math.ceil(reach + oy));
+    }
+    return { l, t, r, b };
+  }
 
   function renderStage() {
     if (!stage) return;
     activeTexts.length = 0;
     activePlates.length = 0;
     activeBlocks.length = 0;
+    allBlocks.length = 0;
 
     const scrollY = window.scrollY;
     const [vw, stageH, stageTop] = syncStageSize(scrollY);
     const pageW = cachedPageW || vw;
-    const minDocY = stageTop - 32;
-    const maxDocY = stageTop + stageH + 32;
+    const minDocY = stageTop - 80;
+    const maxDocY = stageTop + stageH + 80;
 
     for (let i = 0; i < items.length; i++) {
       const item = items[i];
+      if (item.kind === "block") allBlocks.push(item);
       if (!item.res || !item.res.gl) continue;
       if (item.docBottom < minDocY || item.docTop > maxDocY) continue;
       if (item.kind === "block") activeBlocks.push(item);
@@ -895,11 +953,33 @@
         const y = it.docTop;
         const out = phaseOf(it) === "out" ? 1 : 0;
         const isHeader = it.blockStyle === 0;
-        const qx = isHeader ? x : x - 10;
-        const qy = isHeader ? y : y - 6;
-        const qw = isHeader ? it.w : it.w + 20;
-        const qh = isHeader ? it.h + 4 : it.h + 26;
-        gl.uniform4f(L.uQuad, qx, qy, qw, qh);
+        const pad = it.shadowPad || (isHeader ? { l: 0, t: 0, r: 0, b: 4 } : { l: 10, t: 6, r: 10, b: 20 });
+        const mx1 = x - pad.l;
+        const my1 = y - pad.t;
+        const mx2 = x + it.w + pad.r;
+        const my2 = y + it.h + pad.b;
+        let dx1 = mx1;
+        let dy1 = my1;
+        let dx2 = mx2;
+        let dy2 = my2;
+        if (!isHeader) {
+          for (let j = 0; j < allBlocks.length; j++) {
+            const o = allBlocks[j];
+            if (o === it || o.vis <= 0) continue;
+            const ox1 = o.docLeft;
+            const oy1 = o.docTop;
+            const ox2 = ox1 + o.w;
+            const oy2 = oy1 + o.h;
+            if (ox2 <= dx1 || ox1 >= dx2 || oy2 <= dy1 || oy1 >= dy2) continue;
+            if (oy2 <= y + 1) dy1 = Math.max(dy1, oy2);
+            else if (oy1 >= y + it.h - 1) dy2 = Math.min(dy2, oy1);
+            else if (ox2 <= x + 1) dx1 = Math.max(dx1, ox2);
+            else if (ox1 >= x + it.w - 1) dx2 = Math.min(dx2, ox1);
+          }
+        }
+        if (dx2 <= dx1 || dy2 <= dy1) continue;
+        gl.uniform4f(L.uQuad, dx1, dy1, dx2 - dx1, dy2 - dy1);
+        gl.uniform4f(L.uMaskQuad, mx1, my1, mx2 - mx1, my2 - my1);
         gl.uniform4f(L.uBox, x, y, it.w, it.h);
         gl.uniform4f(L.uParams, it.vis, out, it.blockStyle, isHeader ? 1 : 0);
         gl.uniform2f(L.uSeedOff, it.seedOff[0], it.seedOff[1]);
@@ -1179,6 +1259,9 @@
       item.docBottom = r.bottom + sy;
       item.w = r.width;
       item.h = r.height;
+      if (item.kind === "block") {
+        item.shadowPad = parseShadowPad(item.el, item.blockStyle === 0);
+      }
     }
     layoutDirty = false;
   }
@@ -1379,6 +1462,7 @@
       seed,
       seedOff: M.seedOffset(seed),
       blockStyle: kind === "block" ? blockStyleOf(box) : 0,
+      shadowPad: null,
       parentBlock: null,
       ruleEdge,
       ruleThick,

@@ -1,13 +1,21 @@
 // Minimal headless-Chrome driver over the DevTools Protocol, using Node's
 // built-in WebSocket and http — no dependencies. Serves site/ statically.
 import { spawn } from "node:child_process";
+import { existsSync } from "node:fs";
 import { createServer } from "node:http";
 import { mkdtemp, readFile, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { extname, join, normalize, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
-const CHROME = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
+const CHROME =
+  process.env.CHROME ||
+  [
+    "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+    "/usr/bin/chromium",
+    "/usr/bin/google-chrome",
+  ].find((p) => existsSync(p)) ||
+  "google-chrome";
 const SITE = resolve(fileURLToPath(new URL("../../site/", import.meta.url)));
 const TYPES = {
   ".html": "text/html; charset=utf-8",

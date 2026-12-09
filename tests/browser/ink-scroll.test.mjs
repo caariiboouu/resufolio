@@ -916,3 +916,94 @@ test("WebGL stage renders in document space with >=512px overbleed above and bel
   assert.deepEqual(page.exceptions, []);
   await page.close();
 });
+
+test("block shadows stay veiled until inked and never overlap neighboring cards", async () => {
+  // 1. A dark card's box-shadow must not blink in when data-ink-bg flips from pending to bleeding
+  const home = await openReady("/");
+  await home.eval(`(() => {
+    const r = document.querySelector(".plate-dark").getBoundingClientRect();
+    window.scrollTo({ top: Math.round(r.top + scrollY - 200), behavior: "instant" });
+  })()`);
+  await settle(home);
+  const rect = await home.eval(`(() => {
+    const r = document.querySelector(".plate-dark").getBoundingClientRect();
+    return { left: Math.round(r.left), top: Math.round(r.top), width: Math.round(r.width), height: Math.round(r.height) };
+  })()`);
+
+  await home.eval(`(() => {
+    window.__rafCb = null;
+    const orig = window.requestAnimationFrame.bind(window);
+    window.__step = () => new Promise((res) => {
+      const cb = window.__rafCb;
+      window.__rafCb = null;
+      if (!cb) return res(false);
+      orig((t) => { cb(t); res(true); });
+    });
+    window.requestAnimationFrame = (cb) => { window.__rafCb = cb; return 1; };
+    document.querySelector("[data-reink-all]").click();
+  })()`);
+  const pendingShot = (await home.send("Page.captureScreenshot", { format: "png" })).data;
+
+  let bleeding = null;
+  for (let i = 0; i < 120; i++) {
+    await home.eval("window.__step()");
+    const info = await home.eval(`(() => {
+      const bg = document.querySelector(".plate-dark > .ink-bg");
+      const blk = __pressDebug.snapshot().find((it) => it.kind === "block" && Math.abs(it.top - ${rect.top}) < 3);
+      return { state: bg.getAttribute("data-ink-bg"), vis: blk ? blk.vis : -1 };
+    })()`);
+    if (info.state === "bleeding" && info.vis > 0 && info.vis < 0.05) {
+      bleeding = info;
+      break;
+    }
+  }
+  assert.ok(bleeding, "expected .plate-dark to enter early bleeding state");
+  const earlyShot = (await home.send("Page.captureScreenshot", { format: "png" })).data;
+
+  const mx = Math.max(0, rect.left - 70);
+  const my = Math.max(0, rect.top - 50);
+  const mw = Math.min(1280 - mx, rect.width + 140);
+  const mh = Math.min(VH - my, rect.height + 120);
+  const leaked = await home.eval(`(async (b64A, b64B) => {
+    async function dec(s) {
+      const bm = await createImageBitmap(await (await fetch("data:image/png;base64," + s)).blob());
+      const c = new OffscreenCanvas(bm.width, bm.height);
+      const ctx = c.getContext("2d");
+      ctx.drawImage(bm, 0, 0);
+      return ctx.getImageData(${mx}, ${my}, ${mw}, ${mh}).data;
+    }
+    const a = await dec(b64A), b = await dec(b64B);
+    let over2 = 0;
+    for (let i = 0; i < a.length; i += 4) {
+      if (Math.max(Math.abs(a[i] - b[i]), Math.abs(a[i+1] - b[i+1]), Math.abs(a[i+2] - b[i+2])) > 2) over2++;
+    }
+    return over2;
+  })(${JSON.stringify(pendingShot)}, ${JSON.stringify(earlyShot)})`);
+  assert.equal(leaked, 0, `expected 0 leaked shadow pixels on early bleed, saw ${leaked}`);
+  assert.deepEqual(home.exceptions, []);
+  await home.close();
+
+  // 2. Tight .rd-grid cards on /projects/ clamp their shadow veils against visible neighbors
+  const proj = await openReady("/projects/");
+  const row1Bottom = await proj.eval(`Math.round(document.querySelector(".rd-card").getBoundingClientRect().bottom)`);
+  await proj.scrollTo(row1Bottom - 25);
+  await settle(proj);
+  const shot = (await proj.send("Page.captureScreenshot", { format: "png" })).data;
+  const maxLum = await proj.eval(`(async (b64) => {
+    const bm = await createImageBitmap(await (await fetch("data:image/png;base64," + b64)).blob());
+    const c = new OffscreenCanvas(bm.width, bm.height);
+    const ctx = c.getContext("2d");
+    ctx.drawImage(bm, 0, 0);
+    const r = document.querySelectorAll(".rd-card")[2].getBoundingClientRect();
+    const d = ctx.getImageData(Math.round(r.left + 20), Math.round(r.top + 2), Math.round(r.width - 40), 10).data;
+    let m = 0;
+    for (let i = 0; i < d.length; i += 4) {
+      const lum = 0.299 * d[i] + 0.587 * d[i+1] + 0.114 * d[i+2];
+      if (lum > m) m = lum;
+    }
+    return Math.round(m);
+  })(${JSON.stringify(shot)})`);
+  assert.ok(maxLum < 60, `neighbor shadow veil smudged onto dark rd-card (max luminance ${maxLum})`);
+  assert.deepEqual(proj.exceptions, []);
+  await proj.close();
+});
