@@ -1448,6 +1448,33 @@
     if (stage && stage.probe) resizeObs.observe(stage.probe);
   }
 
+  function randomizePlates(root) {
+    if (!root || !root.querySelectorAll) return;
+    root.querySelectorAll(".ink-plate[data-plates]").forEach((el) => {
+      const raw = el.getAttribute("data-plates");
+      if (!raw) return;
+      const srcs = raw.split("|").map((s) => s.trim()).filter(Boolean);
+      if (srcs.length <= 1) return;
+      const alts = (el.getAttribute("data-alts") || "").split("|").map((s) => s.trim());
+      const order = srcs.map((src, idx) => ({ src, alt: alts[idx] || "" }));
+      for (let i = order.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        const tmp = order[i];
+        order[i] = order[j];
+        order[j] = tmp;
+      }
+      el.setAttribute("data-plates", order.map((o) => o.src).join("|"));
+      if (alts.some(Boolean)) {
+        el.setAttribute("data-alts", order.map((o) => o.alt).join("|"));
+      }
+      const domImg = el.querySelector(".ink-stage img");
+      if (domImg) {
+        domImg.setAttribute("src", order[0].src);
+        if (order[0].alt) domImg.setAttribute("alt", order[0].alt);
+      }
+    });
+  }
+
   function parsePlateVariants(el, box) {
     const raw = el.getAttribute("data-plates");
     if (!raw) return null;
@@ -1719,6 +1746,7 @@
       releaseInk(item);
       if (isPlate(item)) freePlateTexture(item);
     }
+    randomizePlates(main);
     const fresh = buildItems(main);
     fresh.forEach((item) => {
       item.held = true;
@@ -1911,6 +1939,7 @@
   }
 
   function boot() {
+    randomizePlates(document);
     whenReady().then((gate) => {
       dbg.gate = gate;
       requestAnimationFrame(startPress);

@@ -712,13 +712,10 @@ test("plate click cycles through all three section illustrations during blank ho
   assert.deepEqual(counts, [3, 3, 3, 3, 3, 3], "all 6 homepage plates should have 3 illustrations");
 
   const initialSrc = await page.eval(`document.querySelector(".ink-plate .ink-stage img").getAttribute("src")`);
-  assert.match(initialSrc, /plate-1-hero\.webp$/);
+  assert.match(initialSrc, /plate-1-hero(?:-[bc])?\.webp$/);
+  const seen = new Set([initialSrc]);
 
-  for (const [expectedVariant, suffix] of [
-    [1, /plate-1-hero-b\.webp$/],
-    [2, /plate-1-hero-c\.webp$/],
-    [0, /plate-1-hero\.webp$/],
-  ]) {
+  for (const expectedVariant of [1, 2, 0]) {
     await page.eval(`(() => {
       const plate = document.querySelector(".ink-plate");
       const img = plate.querySelector(".ink-stage img");
@@ -744,14 +741,21 @@ test("plate click cycles through all three section illustrations during blank ho
     assert.equal(res.check.swappedDuringEvap, false, "plate src must not swap before pending blank hold");
     assert.deepEqual(res.check.seq, ["done", "evaporating", "pending", "bleeding", "done"]);
     assert.equal(res.variantAttr, String(expectedVariant));
-    assert.match(res.src, suffix);
+    assert.match(res.src, /plate-1-hero(?:-[bc])?\.webp$/);
+    if (expectedVariant === 0) {
+      assert.equal(res.src, initialSrc, "third click should wrap back to initial variant");
+    } else {
+      seen.add(res.src);
+    }
   }
+  assert.equal(seen.size, 3, `expected all 3 distinct hero plates, saw ${JSON.stringify([...seen])}`);
   assert.deepEqual(page.exceptions, []);
   await page.close();
 });
 
 test("intermittent plate swap automatically cycles an on-screen plate when idle", async () => {
   const page = await openReady("/");
+  const beforeSrc = await page.eval(`document.querySelector(".ink-plate .ink-stage img").getAttribute("src")`);
   await page.eval(`__pressDebug.setSwapInterval(240)`);
   await page.waitFor(
     `document.querySelector(".ink-plate").getAttribute("data-plate-variant") === "1"`,
@@ -764,11 +768,26 @@ test("intermittent plate swap automatically cycles an on-screen plate when idle"
     state: document.querySelector(".ink-plate").getAttribute("data-ink-state"),
     vis: __pressDebug.snapshot().find((i) => i.kind === "plate").vis,
   })`);
-  assert.match(after.src, /plate-1-hero-b\.webp$/);
+  assert.notEqual(after.src, beforeSrc, "idle swap should advance to a different variant");
+  assert.match(after.src, /plate-1-hero(?:-[bc])?\.webp$/);
   assert.equal(after.state, "done");
   assert.equal(after.vis, 1);
   assert.deepEqual(page.exceptions, []);
   await page.close();
+});
+
+test("plate rotation order is randomized on load", async () => {
+  const picks = new Set();
+  for (let i = 0; i < 6; i++) {
+    const page = await openReady("/");
+    const srcs = await page.eval(
+      `Array.from(document.querySelectorAll(".ink-plate .ink-stage img")).map((img) => img.getAttribute("src")).join(",")`
+    );
+    picks.add(srcs);
+    await page.close();
+    if (picks.size > 1) break;
+  }
+  assert.ok(picks.size > 1, "expected randomized starting plates across loads");
 });
 
 test("horizontal divider rules and hr elements animate with ink", async () => {
