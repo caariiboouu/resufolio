@@ -139,7 +139,7 @@ export default function ResumeContent() {
           <ul className="list-disc pl-5 grid grid-cols-1 md:grid-cols-2 gap-1">
             <li>
               <a
-                href="https://www.credly.com/earner/earned/share/087284e9-fec9-4edb-9e51-c590b4529d76"
+                href="https://www.credly.com/badges/087284e9-fec9-4edb-9e51-c590b4529d76/public_url"
                 target="_blank"
                 rel="noopener noreferrer"
                 className="text-[#32564f] hover:underline"
