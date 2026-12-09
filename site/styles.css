@@ -935,26 +935,6 @@ footer.site-footer::before {
   border-bottom-color: var(--teal-ink);
 }
 
-.reink-btn {
-  background: transparent;
-  border: 1px solid var(--rule-strong);
-  border-radius: 3px;
-  padding: 0.32rem 0.68rem;
-  font-family: var(--font-mono);
-  font-size: 0.7rem;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-  color: var(--ink-muted);
-  cursor: pointer;
-  transition: color 0.18s ease, border-color 0.18s ease, background-color 0.18s ease;
-}
-
-.reink-btn:hover {
-  color: var(--ink);
-  border-color: var(--ink);
-  background: rgba(25, 25, 24, 0.05);
-}
-
 .colophon-note {
   margin: 1.75rem 0 0;
   font-family: var(--font-mono);

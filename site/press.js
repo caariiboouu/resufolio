@@ -1002,6 +1002,11 @@
       const d = Boolean(stage && stage.dirty);
       return { bg: d, fg: d };
     },
+    reinkOnScreen() {
+      layoutDirty = true;
+      measure();
+      startIntro(onScreenByTop(), 65);
+    },
       snapshot() {
         return items.map((item) => {
           const r = itemViewportRect(item);
@@ -1628,14 +1633,6 @@
   }
 
   function wireContent(root) {
-    const reinkBtn = root.querySelector("[data-reink-all]");
-    if (reinkBtn) {
-      reinkBtn.addEventListener("click", () => {
-        layoutDirty = true;
-        measure();
-        startIntro(onScreenByTop(), 65);
-      });
-    }
     items.forEach((item) => {
       if (item.kind !== "plate" || !root.contains(item.box)) return;
       item.box.addEventListener("click", () => {

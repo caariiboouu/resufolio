@@ -147,7 +147,7 @@ test("footer has 50vh bottom padding and animation stop shifts zero pixels", asy
         }
       });
     };
-    document.querySelector("[data-reink-all]").click();
+    window.__pressDebug.reinkOnScreen();
   `);
   await page.waitFor("window.__nearStop", 10000);
   const preStop = (await page.send("Page.captureScreenshot", { format: "png" })).data;
@@ -539,30 +539,6 @@ test("blocked plate image does not stall intro", async () => {
   await page.close();
 });
 
-test("re-ink replays the intro on screen", async () => {
-  const page = await openReady();
-  await page.eval(
-    `document.querySelector("[data-reink-all]").scrollIntoView({ block: "center", behavior: "instant" })`
-  );
-  await settle(page);
-  const before = await snap(page);
-  await page.eval(`document.querySelector("[data-reink-all]").click()`);
-  await sleep(300);
-  const after = await snap(page);
-  assert.ok(
-    before.some((i, k) => i.vis === 1 && !i.pinned && i.bottom > 0 && i.top < VH && after[k].vis < 1),
-    "re-ink should restart the bleed on items that were fully inked"
-  );
-  await sleep(2700);
-  await settle(page);
-  assertAllInked(
-    (await snap(page)).filter((i) => i.top >= 0.12 * VH && i.bottom <= 0.8 * VH),
-    "after re-ink"
-  );
-  assert.deepEqual(page.exceptions, []);
-  await page.close();
-});
-
 test("plate click re-inks that plate only", async () => {
   const page = await openReady();
   const before = await snap(page);
@@ -940,7 +916,7 @@ test("block shadows stay veiled until inked and never overlap neighboring cards"
       orig((t) => { cb(t); res(true); });
     });
     window.requestAnimationFrame = (cb) => { window.__rafCb = cb; return 1; };
-    document.querySelector("[data-reink-all]").click();
+    window.__pressDebug.reinkOnScreen();
   })()`);
   const pendingShot = (await home.send("Page.captureScreenshot", { format: "png" })).data;
 
