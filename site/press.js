@@ -1622,9 +1622,8 @@
   }
 
   function startIntro(list, staggerMs) {
-    const active = list.filter((item) => !(item.kind === "block" && item.pinned));
-    const step = active.length > 1 ? Math.min(staggerMs, 950 / (active.length - 1)) : 0;
-    active.forEach((item, i) => {
+    const step = list.length > 1 ? Math.min(staggerMs, 950 / (list.length - 1)) : 0;
+    list.forEach((item, i) => {
       item.vis = 0;
       applyInk(item);
       beginIntro(item, i * step, 0, 0, 0);
@@ -2222,12 +2221,6 @@
     items = buildItems(document);
     linkParentBlocks(items);
     items.forEach((item) => {
-      if (item.kind === "block" && item.pinned) {
-        item.vis = 1;
-        item.target = 1;
-        setState(item, "done");
-        return;
-      }
       setState(item, "pending");
       if (st && isPlate(item)) {
         getPlateItemTexture(item);

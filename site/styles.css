@@ -492,7 +492,7 @@ canvas.press-gl {
 }
 
 /* Before reveal when JS boot is active — zero FOUT / FOUC */
-.press-boot main .ink-bg,
+.press-boot .ink-bg,
 .press-boot .ink-text,
 .press-boot .ink-reveal,
 .press-boot .ink-plate .ink-stage img,
@@ -584,7 +584,6 @@ canvas.press-gl {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .press-boot main .ink-bg,
   .press-boot .ink-bg,
   .press-boot .ink-text,
   .press-boot .ink-reveal,

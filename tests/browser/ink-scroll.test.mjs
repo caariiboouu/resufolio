@@ -1086,7 +1086,22 @@ test("A/B ink modes switch cleanly via ?perf=a and ?perf=b", async () => {
 });
 
 test("dark overscroll canvas stays beneath static rag-paper sheet", async () => {
-  const page = await openReady("/");
+  // Hold a plate briefly to confirm light rag paper reaches y=0 before the dark header inks in
+  const page = await browser.open("/", {
+    delayUrls: [{ match: "/illustrations/plate-", ms: 400 }],
+  });
+  await page.waitFor("document.querySelector('.press-sheet')", 5000);
+  const boot = await page.eval(`({
+    isBoot: document.documentElement.classList.contains("press-boot"),
+    hdrOp: getComputedStyle(document.querySelector("header.site-header > .ink-bg")).opacity,
+    sheetTop: Math.round(document.querySelector(".press-sheet").getBoundingClientRect().top + scrollY),
+  })`);
+  assert.equal(boot.isBoot, true);
+  assert.equal(boot.hdrOp, "0", "header ink-bg starts hidden so light paper reaches the top edge");
+  assert.equal(boot.sheetTop, 0);
+
+  await page.waitFor("window.__pressDebug && __pressDebug.ready", 8000);
+  await settle(page);
   const state = await page.eval(`(() => {
     const sheet = document.querySelector(".press-sheet");
     const r = sheet.getBoundingClientRect();
@@ -1103,7 +1118,7 @@ test("dark overscroll canvas stays beneath static rag-paper sheet", async () => 
   assert.equal(state.htmlBg, "rgb(23, 23, 22)", "html background must be dark #171716 for Safari overscroll");
   assert.equal(state.bodyBg, "rgb(23, 23, 22)", "body background must be dark #171716");
   assert.equal(state.themeColor, "#171716", "theme-color meta should match dark header");
-  assert.equal(state.hdrOp, "1", "dark header bg stays opaque");
+  assert.equal(state.hdrOp, "1", "dark header bg inks to opaque");
   assert.equal(state.sheetBg, "rgb(231, 222, 202)", "rag-paper sheet must cover the page with #E7DECA");
   assert.equal(state.sheetTransform, "none", "rag-paper sheet sits in place without intro transform");
   assert.equal(state.sheetTop, 0);
