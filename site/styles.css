@@ -37,7 +37,7 @@
 }
 
 html {
-  background: var(--paper);
+  background: #171716;
   color: var(--ink);
   font-size: 16px;
   -webkit-font-smoothing: antialiased;
@@ -49,17 +49,42 @@ body {
   margin: 0;
   position: relative;
   min-height: 100vh;
+  background-color: #171716;
+  color: var(--ink);
+  font-family: var(--font-sans);
+  line-height: 1.65;
+  overflow-x: hidden;
+  overflow-x: clip;
+}
+
+/* Rising rag-paper sheet resting over the #171716 press bed so Safari's top
+   elastic overscroll reveals matching dark charcoal above the header bar. */
+.press-sheet-clip {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+  z-index: 0;
+}
+
+.press-sheet {
+  position: absolute;
+  inset: 0;
   background-color: var(--paper);
   background-image:
     radial-gradient(1100px 760px at 14% 0%, rgba(255, 250, 238, 0.24) 0%, transparent 72%),
     url("/textures/paper-light.webp");
   background-repeat: no-repeat, repeat;
   background-size: auto, 256px 256px;
-  color: var(--ink);
-  font-family: var(--font-sans);
-  line-height: 1.65;
-  overflow-x: hidden;
-  overflow-x: clip;
+  box-shadow: 0 -18px 44px rgba(0, 0, 0, 0.32);
+  transform: translate3d(0, 0, 0);
+  transition: transform 0.62s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.press-boot .press-sheet {
+  transform: translate3d(0, 100vh, 0);
+  transition: none;
+  will-change: transform;
 }
 
 hr,
@@ -120,6 +145,7 @@ header.site-header {
 header.site-header > .ink-bg {
   background: linear-gradient(180deg, #171716 0%, var(--dark-stock) 100%);
   border-bottom: 1px solid rgba(237, 229, 212, 0.12);
+  transition: border-color 0.55s ease;
 }
 
 header.site-header > .ink-bg::after {
@@ -131,6 +157,15 @@ header.site-header > .ink-bg::after {
   height: 3px;
   background: linear-gradient(90deg, transparent, rgba(84, 172, 155, 0.45), transparent);
   opacity: 0.65;
+  transition: opacity 0.55s ease;
+}
+
+.press-boot header.site-header > .ink-bg {
+  border-bottom-color: transparent;
+}
+
+.press-boot header.site-header > .ink-bg::after {
+  opacity: 0;
 }
 
 header.site-header .bar {
@@ -475,8 +510,8 @@ canvas.press-gl {
   visibility: hidden;
 }
 
-/* Before reveal when JS boot is active — zero FOUT / FOUC (pure rag paper!) */
-.press-boot .ink-bg,
+/* Before reveal when JS boot is active — zero FOUT / FOUC */
+.press-boot main .ink-bg,
 .press-boot .ink-text,
 .press-boot .ink-reveal,
 .press-boot .ink-plate .ink-stage img,
@@ -568,6 +603,14 @@ canvas.press-gl {
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .press-sheet,
+  .press-boot .press-sheet {
+    transform: none !important;
+    transition: none !important;
+    will-change: auto;
+  }
+
+  .press-boot main .ink-bg,
   .press-boot .ink-bg,
   .press-boot .ink-text,
   .press-boot .ink-reveal,
@@ -1489,6 +1532,11 @@ footer.site-footer::before {
 
   body, html {
     background: #fff !important;
+  }
+
+  .press-sheet-clip,
+  .press-sheet {
+    display: none !important;
   }
 
   main,

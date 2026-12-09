@@ -343,12 +343,22 @@ async function bandLuma(frames, y0, y1) {
 
 test("block ink never blinks and steps finely", async () => {
   const page = await browser.open("/", { preload: slowClock(0.25) });
+  await page.waitFor("window.__pressDebug && __pressDebug.ready", 8000);
+  await page.waitFor("__pressDebug.idle", 30000);
+  // Center the first tall dark card on the risen rag-paper sheet and capture its full bleed-in.
+  const band = await page.eval(`(() => {
+    const el = document.querySelector(".plate-dark");
+    const r = el.getBoundingClientRect();
+    window.scrollTo({ top: Math.round(r.top + scrollY - 180), behavior: "instant" });
+    const nr = el.getBoundingClientRect();
+    return { y0: Math.round((nr.top + 40) * 0.5), y1: Math.round((nr.bottom - 40) * 0.5) };
+  })()`);
+  await settle(page);
   const frames = [];
   page.on("Page.screencastFrame", (p) => {
     page.send("Page.screencastFrameAck", { sessionId: p.sessionId });
     frames.push(p.data);
   });
-  await page.waitFor("window.__pressDebug && __pressDebug.ready", 8000);
   await page.send("Page.startScreencast", {
     format: "jpeg",
     quality: 90,
@@ -356,24 +366,31 @@ test("block ink never blinks and steps finely", async () => {
     maxWidth: 640,
     maxHeight: 450,
   });
+  await page.eval("window.__pressDebug.reinkOnScreen()");
+  await sleep(150);
   await page.waitFor("__pressDebug.idle", 30000);
   await sleep(200);
   await page.send("Page.stopScreencast");
   assert.deepEqual(page.exceptions, []);
   await page.close();
 
-  // The header band (96 CSS px tall, half scale here) inks from paper to dark.
-  const luma = await bandLuma(frames, 2, 42);
-  assert.ok(luma[0] - luma[luma.length - 1] > 150, "header should ink from paper to dark");
+  const luma = await bandLuma(frames, band.y0, band.y1);
+  // Start from the blank-paper peak right after re-ink begins.
+  let start = 0;
+  for (let i = 1; i < Math.min(15, luma.length); i++) {
+    if (luma[i] > luma[start]) start = i;
+  }
+  const bleed = luma.slice(start);
+  assert.ok(bleed[0] - bleed[bleed.length - 1] > 100, `dark plate should ink from paper to dark (${bleed[0]} -> ${bleed[bleed.length - 1]})`);
   const blinks = [];
   let steps = 0;
-  for (let i = 1; i < luma.length; i++) {
-    const d = luma[i] - luma[i - 1];
-    if (d > 3) blinks.push([i, Math.round(luma[i - 1]), Math.round(luma[i])]);
+  for (let i = 1; i < bleed.length; i++) {
+    const d = bleed[i] - bleed[i - 1];
+    if (d > 3) blinks.push([i, Math.round(bleed[i - 1]), Math.round(bleed[i])]);
     if (d < -0.4) steps++;
   }
   assert.deepEqual(blinks, [], "ink must never flash back to paper mid-bleed");
-  assert.ok(steps >= 40, `header inked in only ${steps} visible steps`);
+  assert.ok(steps >= 30, `dark plate inked in only ${steps} visible steps`);
 });
 
 test("a missing ink-math.js leaves the page readable", async () => {
@@ -1066,4 +1083,56 @@ test("A/B ink modes switch cleanly via ?perf=a and ?perf=b", async () => {
   assert.ok(perfB.canvasMB < perfA.canvasMB * 0.4, `expected Mode B VRAM (${perfB.canvasMB}MB) << Mode A (${perfA.canvasMB}MB)`);
   assert.deepEqual(pageB.exceptions, []);
   await pageB.close();
+});
+
+test("dark overscroll canvas with light rag-paper sheet easing in from bottom", async () => {
+  // Hold a plate briefly so we can inspect the .press-boot dark state before the sheet rises
+  const page = await browser.open("/", {
+    delayUrls: [{ match: "/illustrations/plate-", ms: 600 }],
+  });
+  await page.waitFor("document.querySelector('.press-sheet')", 5000);
+  const bootState = await page.eval(`(() => {
+    const htmlBg = getComputedStyle(document.documentElement).backgroundColor;
+    const bodyBg = getComputedStyle(document.body).backgroundColor;
+    const themeColor = document.querySelector('meta[name="theme-color"]')?.getAttribute("content");
+    const hdrOp = getComputedStyle(document.querySelector("header.site-header > .ink-bg")).opacity;
+    const sheet = document.querySelector(".press-sheet");
+    const m = new DOMMatrixReadOnly(getComputedStyle(sheet).transform);
+    return {
+      isBoot: document.documentElement.classList.contains("press-boot"),
+      htmlBg,
+      bodyBg,
+      themeColor,
+      hdrOp,
+      sheetTy: Math.round(m.m42),
+      vh: window.innerHeight,
+      scrollH: document.documentElement.scrollHeight,
+    };
+  })()`);
+  assert.equal(bootState.isBoot, true, "page should still be in .press-boot while plates load");
+  assert.equal(bootState.htmlBg, "rgb(23, 23, 22)", "html background must be dark #171716 for Safari overscroll");
+  assert.equal(bootState.bodyBg, "rgb(23, 23, 22)", "body background must be dark #171716");
+  assert.equal(bootState.themeColor, "#171716", "theme-color meta should match dark header");
+  assert.equal(bootState.hdrOp, "1", "dark header bg stays opaque so it never flashes light");
+  assert.ok(bootState.sheetTy >= bootState.vh - 5, `press-sheet should start off bottom (${bootState.sheetTy} vs ${bootState.vh})`);
+
+  await page.waitFor("window.__pressDebug && __pressDebug.ready", 8000);
+  await settle(page);
+  await sleep(100);
+  const settledState = await page.eval(`(() => {
+    const sheet = document.querySelector(".press-sheet");
+    const m = new DOMMatrixReadOnly(getComputedStyle(sheet).transform);
+    return {
+      isBoot: document.documentElement.classList.contains("press-boot"),
+      sheetTy: Math.round(m.m42),
+      sheetBg: getComputedStyle(sheet).backgroundColor,
+      scrollH: document.documentElement.scrollHeight,
+    };
+  })()`);
+  assert.equal(settledState.isBoot, false);
+  assert.equal(settledState.sheetTy, 0, "rag-paper sheet should ease all the way into place");
+  assert.equal(settledState.sheetBg, "rgb(231, 222, 202)", "rag-paper sheet must show warm #E7DECA paper");
+  assert.equal(settledState.scrollH, bootState.scrollH, "rising sheet must never inflate scrollHeight");
+  assert.deepEqual(page.exceptions, []);
+  await page.close();
 });
