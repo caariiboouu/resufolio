@@ -154,6 +154,15 @@
         "body": "MoreLaw is a free national directory of lawyers, verdicts, and case reports, online since 1996. Since September 2025 the public site has been rebuilt in place on the PHP and MySQL system it already ran. Search across attorneys, experts, court reporters, news, and verdicts updates in place, and state, city, and case URLs sit on one path.\n\nListing pages, Stripe upgrades, and contact mail stayed in service through that work. Paid profiles no longer carry ads. Staff edit the wording from the admin, and directory search no longer walks the whole table."
       },
       {
+        "image": "/illustrations/emmett.webp",
+        "imageAlt": "Sealed metallic foil trading-card booster pack for Emmett's 7th birthday Splash Legends swim party",
+        "href": "https://io.cuthriell.com/emmett/",
+        "featured": true,
+        "meta": "HTML · CSS · SVG Filters · Vanilla JS",
+        "title": "Emmett’s Birthday Invitation",
+        "body": "An interactive trading-card booster pack built as a 7th birthday swim party invitation. Guests swipe across the crimped metallic foil top to tear open the pack, then flip through a 7-card stack (including a secret rare) with 3D pointer and gyroscope holographic shine before viewing the collected set and party details in a binder.\n\nBuilt with zero frameworks using custom SVG lighting and displacement filters, CSS 3D transforms, and vanilla ES modules—[try the live demonstration](https://io.cuthriell.com/emmett/)."
+      },
+      {
         "video": "/videos/Introducing the CommunityCare Connect Mobile App.mp4",
         "featured": true,
         "meta": "Motion Graphics · Adobe Premiere",
