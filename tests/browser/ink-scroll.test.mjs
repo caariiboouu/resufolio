@@ -1085,59 +1085,28 @@ test("A/B ink modes switch cleanly via ?perf=a and ?perf=b", async () => {
   await pageB.close();
 });
 
-test("dark overscroll canvas with light rag-paper sheet easing in from bottom", async () => {
-  // Hold a plate briefly so we can inspect the .press-boot dark state before the sheet rises
-  const page = await browser.open("/", {
-    delayUrls: [{ match: "/illustrations/plate-", ms: 600 }],
-  });
-  await page.waitFor("document.querySelector('.press-sheet')", 5000);
-  const bootState = await page.eval(`(() => {
-    const htmlBg = getComputedStyle(document.documentElement).backgroundColor;
-    const bodyBg = getComputedStyle(document.body).backgroundColor;
-    const themeColor = document.querySelector('meta[name="theme-color"]')?.getAttribute("content");
-    const hdrOp = getComputedStyle(document.querySelector("header.site-header > .ink-bg")).opacity;
+test("dark overscroll canvas stays beneath static rag-paper sheet", async () => {
+  const page = await openReady("/");
+  const state = await page.eval(`(() => {
     const sheet = document.querySelector(".press-sheet");
-    const m = new DOMMatrixReadOnly(getComputedStyle(sheet).transform);
+    const r = sheet.getBoundingClientRect();
     return {
-      isBoot: document.documentElement.classList.contains("press-boot"),
-      htmlBg,
-      bodyBg,
-      themeColor,
-      hdrOp,
-      sheetTy: Math.round(m.m42),
-      vh: window.innerHeight,
-      scrollH: document.documentElement.scrollHeight,
-    };
-  })()`);
-  assert.equal(bootState.isBoot, true, "page should still be in .press-boot while plates load");
-  assert.equal(bootState.htmlBg, "rgb(23, 23, 22)", "html background must be dark #171716 for Safari overscroll");
-  assert.equal(bootState.bodyBg, "rgb(23, 23, 22)", "body background must be dark #171716");
-  assert.equal(bootState.themeColor, "#171716", "theme-color meta should match dark header");
-  assert.equal(bootState.hdrOp, "1", "dark header bg stays opaque so it never flashes light");
-  assert.ok(bootState.sheetTy >= bootState.vh - 5, `press-sheet should start off bottom (${bootState.sheetTy} vs ${bootState.vh})`);
-
-  await page.waitFor("window.__pressDebug && __pressDebug.ready", 8000);
-  // Sample mid-transition to confirm the sheet eases up rather than snapping
-  await sleep(100);
-  const midTy = await page.eval(`Math.round(new DOMMatrixReadOnly(getComputedStyle(document.querySelector(".press-sheet")).transform).m42)`);
-  assert.ok(midTy > 5 && midTy < bootState.vh - 20, `expected sheet mid-ease between 0 and ${bootState.vh}, saw ${midTy}`);
-
-  await settle(page);
-  await sleep(100);
-  const settledState = await page.eval(`(() => {
-    const sheet = document.querySelector(".press-sheet");
-    const m = new DOMMatrixReadOnly(getComputedStyle(sheet).transform);
-    return {
-      isBoot: document.documentElement.classList.contains("press-boot"),
-      sheetTy: Math.round(m.m42),
+      htmlBg: getComputedStyle(document.documentElement).backgroundColor,
+      bodyBg: getComputedStyle(document.body).backgroundColor,
+      themeColor: document.querySelector('meta[name="theme-color"]')?.getAttribute("content"),
+      hdrOp: getComputedStyle(document.querySelector("header.site-header > .ink-bg")).opacity,
       sheetBg: getComputedStyle(sheet).backgroundColor,
-      scrollH: document.documentElement.scrollHeight,
+      sheetTransform: getComputedStyle(sheet).transform,
+      sheetTop: Math.round(r.top + scrollY),
     };
   })()`);
-  assert.equal(settledState.isBoot, false);
-  assert.equal(settledState.sheetTy, 0, "rag-paper sheet should ease all the way into place");
-  assert.equal(settledState.sheetBg, "rgb(231, 222, 202)", "rag-paper sheet must show warm #E7DECA paper");
-  assert.equal(settledState.scrollH, bootState.scrollH, "rising sheet must never inflate scrollHeight");
+  assert.equal(state.htmlBg, "rgb(23, 23, 22)", "html background must be dark #171716 for Safari overscroll");
+  assert.equal(state.bodyBg, "rgb(23, 23, 22)", "body background must be dark #171716");
+  assert.equal(state.themeColor, "#171716", "theme-color meta should match dark header");
+  assert.equal(state.hdrOp, "1", "dark header bg stays opaque");
+  assert.equal(state.sheetBg, "rgb(231, 222, 202)", "rag-paper sheet must cover the page with #E7DECA");
+  assert.equal(state.sheetTransform, "none", "rag-paper sheet sits in place without intro transform");
+  assert.equal(state.sheetTop, 0);
   assert.deepEqual(page.exceptions, []);
   await page.close();
 });

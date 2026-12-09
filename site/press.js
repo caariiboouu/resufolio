@@ -1621,14 +1621,13 @@
     item.intro = { elapsed: 0, delay, from, outDur, hold, dur: INTRO_MS[item.kind] };
   }
 
-  function startIntro(list, staggerMs, baseDelay = 0) {
+  function startIntro(list, staggerMs) {
     const active = list.filter((item) => !(item.kind === "block" && item.pinned));
     const step = active.length > 1 ? Math.min(staggerMs, 950 / (active.length - 1)) : 0;
     active.forEach((item, i) => {
-      const lead = item.pinned ? 0 : baseDelay;
       item.vis = 0;
       applyInk(item);
-      beginIntro(item, lead + i * step, 0, 0, 0);
+      beginIntro(item, i * step, 0, 0, 0);
     });
     wake();
   }
@@ -2235,20 +2234,7 @@
       }
     });
 
-    const sheetEl = document.querySelector(".press-sheet");
-    const animateSheet = Boolean(sheetEl && window.scrollY <= 4);
-    if (animateSheet) {
-      docEl.classList.add("press-sheet-hold");
-    }
     docEl.classList.remove("press-boot");
-    if (animateSheet) {
-      // Force the browser to commit translate3d(0, 100vh, 0) before releasing
-      // so the rise easing always plays even on instant warm-cache loads.
-      void sheetEl.offsetHeight;
-      requestAnimationFrame(() => {
-        docEl.classList.remove("press-sheet-hold");
-      });
-    }
 
     window.addEventListener("scroll", onScroll, { passive: true });
     window.addEventListener("resize", invalidateLayout, { passive: true });
@@ -2261,8 +2247,7 @@
 
     layoutDirty = true;
     measure();
-    const sheetDelay = animateSheet ? 260 : 0;
-    startIntro(onScreenByTop(), 90, sheetDelay);
+    startIntro(onScreenByTop(), 90);
     scheduleVariantWarmup();
     navHooks.leave = liftPage;
     navHooks.enter = enterPage;
