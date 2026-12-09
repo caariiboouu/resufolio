@@ -2235,7 +2235,20 @@
       }
     });
 
+    const sheetEl = document.querySelector(".press-sheet");
+    const animateSheet = Boolean(sheetEl && window.scrollY <= 4);
+    if (animateSheet) {
+      docEl.classList.add("press-sheet-hold");
+    }
     docEl.classList.remove("press-boot");
+    if (animateSheet) {
+      // Force the browser to commit translate3d(0, 100vh, 0) before releasing
+      // so the rise easing always plays even on instant warm-cache loads.
+      void sheetEl.offsetHeight;
+      requestAnimationFrame(() => {
+        docEl.classList.remove("press-sheet-hold");
+      });
+    }
 
     window.addEventListener("scroll", onScroll, { passive: true });
     window.addEventListener("resize", invalidateLayout, { passive: true });
@@ -2248,7 +2261,7 @@
 
     layoutDirty = true;
     measure();
-    const sheetDelay = window.scrollY <= 4 && document.querySelector(".press-sheet") ? 360 : 0;
+    const sheetDelay = animateSheet ? 560 : 0;
     startIntro(onScreenByTop(), 90, sheetDelay);
     scheduleVariantWarmup();
     navHooks.leave = liftPage;
