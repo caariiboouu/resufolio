@@ -840,7 +840,7 @@ test("horizontal divider rules and hr elements animate with ink", async () => {
   await resume.close();
 });
 
-test("WebGL stage renders 360px overbleed margins above and below the viewport", async () => {
+test("WebGL stage renders in document space with >=512px overbleed above and below the viewport", async () => {
   const KEEP_BUF = `(() => {
     const orig = HTMLCanvasElement.prototype.getContext;
     HTMLCanvasElement.prototype.getContext = function (type, attrs) {
@@ -849,13 +849,16 @@ test("WebGL stage renders 360px overbleed margins above and below the viewport",
     };
   })()`;
   const page = await openReady("/", { preload: KEEP_BUF });
-  const stageGeom = await page.eval(`(() => {
+  const stageInit = await page.eval(`(() => {
     const c = document.querySelector("canvas.press-gl");
-    const r = c.getBoundingClientRect();
-    return { top: r.top, bottom: r.bottom, vh: window.innerHeight };
+    const scrollH = document.documentElement.scrollHeight;
+    c.style.display = "none";
+    const naturalH = document.documentElement.scrollHeight;
+    c.style.display = "";
+    return { pos: getComputedStyle(c).position, scrollH, naturalH };
   })()`);
-  assert.equal(stageGeom.top, -360, "stage extends 360px above top of viewport");
-  assert.equal(stageGeom.bottom, stageGeom.vh + 360, "stage extends 360px below bottom of viewport");
+  assert.equal(stageInit.pos, "absolute", "stage must be document-space absolute, not viewport-clipped fixed");
+  assert.equal(stageInit.scrollH, stageInit.naturalH, "document-space stage must not inflate scrollHeight");
 
   // 1. Park a dark plate straddling the BOTTOM edge (top = VH - 70, bottom > VH + 200)
   const items = await snap(page);
@@ -864,20 +867,22 @@ test("WebGL stage renders 360px overbleed margins above and below the viewport",
   await page.scrollTo(items[darkIdx].top - (VH - 70));
   await settle(page);
 
-  const bottomBleedAlpha = await page.eval(`(() => {
+  const bottomBleed = await page.eval(`(() => {
     const c = document.querySelector("canvas.press-gl");
+    const r = c.getBoundingClientRect();
     const dpr = c.width / c.clientWidth;
     const oc = new OffscreenCanvas(c.width, c.height);
     const ctx = oc.getContext("2d");
     ctx.drawImage(c, 0, 0);
-    // Sample a row 110px BELOW window.innerHeight inside the bottom overbleed margin
-    const rowY = Math.round((360 + window.innerHeight + 110) * dpr);
+    // Sample a row 140px BELOW window.innerHeight inside the bottom overbleed margin
+    const rowY = Math.round(((window.innerHeight + 140) - r.top) * dpr);
     const d = ctx.getImageData(Math.round(c.width * 0.25), rowY, Math.round(c.width * 0.5), 1).data;
     let veiled = 0;
     for (let i = 3; i < d.length; i += 4) if (d[i] > 180) veiled++;
-    return veiled;
+    return { top: r.top, bottom: r.bottom, vh: window.innerHeight, veiled };
   })()`);
-  assert.ok(bottomBleedAlpha > 100, `expected active paper veil below viewport, saw ${bottomBleedAlpha} px`);
+  assert.ok(bottomBleed.bottom >= bottomBleed.vh + 512, `expected >=512px bottom bleed, saw ${bottomBleed.bottom - bottomBleed.vh}`);
+  assert.ok(bottomBleed.veiled > 100, `expected active paper veil below viewport, saw ${bottomBleed.veiled} px`);
 
   // 2. Park the same dark plate straddling the TOP edge (bottom = +45, top < -200)
   const cur = (await snap(page))[darkIdx];
@@ -885,20 +890,28 @@ test("WebGL stage renders 360px overbleed margins above and below the viewport",
   await page.scrollTo(scrollNow + (cur.bottom - 45));
   await settle(page);
 
-  const topBleedAlpha = await page.eval(`(() => {
+  const topBleed = await page.eval(`(() => {
     const c = document.querySelector("canvas.press-gl");
+    const r = c.getBoundingClientRect();
     const dpr = c.width / c.clientWidth;
     const oc = new OffscreenCanvas(c.width, c.height);
     const ctx = oc.getContext("2d");
     ctx.drawImage(c, 0, 0);
-    // Sample a row 110px ABOVE viewport y=0 inside the top overbleed margin
-    const rowY = Math.round((360 - 110) * dpr);
+    // Sample a row 140px ABOVE viewport y=0 inside the top overbleed margin
+    const rowY = Math.round((-140 - r.top) * dpr);
     const d = ctx.getImageData(Math.round(c.width * 0.25), rowY, Math.round(c.width * 0.5), 1).data;
     let veiled = 0;
     for (let i = 3; i < d.length; i += 4) if (d[i] > 180) veiled++;
-    return veiled;
+    return { top: r.top, veiled };
   })()`);
-  assert.ok(topBleedAlpha > 100, `expected active paper veil above viewport, saw ${topBleedAlpha} px`);
+  assert.ok(topBleed.top <= -512, `expected >=512px top bleed, saw ${topBleed.top}`);
+  assert.ok(topBleed.veiled > 100, `expected active paper veil above viewport, saw ${topBleed.veiled} px`);
+
+  // 3. Scroll to maxScroll and ensure scrollHeight never grew
+  await page.scrollTo(await maxScroll(page));
+  await settle(page);
+  const endScrollH = await page.eval("document.documentElement.scrollHeight");
+  assert.equal(endScrollH, stageInit.naturalH, "stage must never add scrollable overflow at maxScroll");
 
   assert.deepEqual(page.exceptions, []);
   await page.close();

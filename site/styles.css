@@ -59,6 +59,7 @@ body {
   font-family: var(--font-sans);
   line-height: 1.65;
   overflow-x: hidden;
+  overflow-x: clip;
 }
 
 hr,
@@ -449,21 +450,29 @@ canvas.ink-bg-canvas {
   display: block;
 }
 
-/* Procedural WebGL viewport stage: unveils live DOM blocks, woodcut plates,
-   mark, rules, and typography through analytical simplex paper & stock veils.
-   Extends 360px above top:0 and 360px below 100lvh so iOS Safari's translucent
-   bars, dynamic URL bar, and rubber-band overscroll never show a cutoff edge. */
+/* Procedural WebGL document-space stage: positioned absolutely inside <body>
+   (rather than position: fixed) with >=512px of rendered overbleed above and
+   below the viewport so iOS Safari never clips it to the fixed viewport box
+   and scrolls it at 120Hz on the compositor thread in lockstep with the DOM. */
 canvas.press-gl {
-  position: fixed;
+  position: absolute;
   left: 0;
-  right: 0;
-  top: -360px;
+  top: 0;
   width: 100%;
-  height: calc(100vh + 720px);
-  height: calc(100lvh + 720px);
   display: block;
   pointer-events: none;
   z-index: 30;
+}
+
+.press-lvh-probe {
+  position: fixed;
+  top: 0;
+  left: 0;
+  width: 0;
+  height: 100vh;
+  height: calc(100lvh + env(safe-area-inset-bottom, 0px));
+  pointer-events: none;
+  visibility: hidden;
 }
 
 /* Before reveal when JS boot is active — zero FOUT / FOUC (pure rag paper!) */

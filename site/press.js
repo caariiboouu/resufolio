@@ -35,15 +35,19 @@
   // 1. SINGLE PERSISTENT PROCEDURAL RETINA WEBGL PAPER-VEIL STAGE
   // =========================================================================
 
+  const STAGE_BLEED_Y = 640;
+  const STAGE_STEP_Y = 128;
+  const STAGE_TOP_OVERSCROLL = 160;
+
   const QUAD_VERT_SRC = `
     attribute vec2 aUnit;
     uniform vec4 uQuad;
     uniform vec2 uView;
-    uniform float uVertBleedY;
+    uniform float uVertStageTop;
     varying vec2 vUv;
     void main() {
       vUv = aUnit;
-      vec2 css = vec2(uQuad.x, uQuad.y + uVertBleedY) + aUnit * uQuad.zw;
+      vec2 css = vec2(uQuad.x, uQuad.y - uVertStageTop) + aUnit * uQuad.zw;
       vec2 ndc = vec2((css.x / uView.x) * 2.0 - 1.0, 1.0 - (css.y / uView.y) * 2.0);
       gl_Position = vec4(ndc, 0.0, 1.0);
     }
@@ -128,11 +132,10 @@
     ${GLSL_COMMON}
     uniform vec2 uView;
     uniform float uDpr;
-    uniform float uBleedY;
-    uniform float uScrollY;
+    uniform float uStageTop;
     uniform float uPageW;
-    uniform vec4 uBox;    // block border-box (left, top, width, height) in CSS px
-    uniform vec4 uQuad;   // padded quad covering border-box + shadow margin
+    uniform vec4 uBox;    // block border-box (left, docTop, width, height) in doc CSS px
+    uniform vec4 uQuad;   // padded quad covering border-box + shadow margin in doc CSS px
     uniform vec4 uParams; // (vis, isOut, style, isFullBleed)
     uniform vec2 uSeedOff;
     uniform sampler2D uPaperLight;
@@ -141,14 +144,14 @@
       float vis = clamp(uParams.x, 0.0, 1.0);
       if (vis >= 0.992) { gl_FragColor = vec4(0.0); return; }
 
-      vec2 vCss = vec2(gl_FragCoord.x / uDpr, (uView.y - gl_FragCoord.y / uDpr) - uBleedY);
-      vec2 docCss = vec2(vCss.x, vCss.y + uScrollY);
-      vec2 local = vCss - uBox.xy;
+      vec2 stageCss = vec2(gl_FragCoord.x / uDpr, uView.y - gl_FragCoord.y / uDpr);
+      vec2 docCss = vec2(stageCss.x, stageCss.y + uStageTop);
+      vec2 local = docCss - uBox.xy;
 
       // Soft feather only at the outer perimeter of the padded shadow quad
       float feather = 1.0;
       if (uParams.w < 0.5) {
-        vec2 qLocal = vCss - uQuad.xy;
+        vec2 qLocal = docCss - uQuad.xy;
         vec2 qHalf = uQuad.zw * 0.5;
         float dQuad = sdRoundBox(qLocal - qHalf, qHalf - vec2(4.5), 14.0);
         feather = 1.0 - smoothstep(0.0, 4.5, dQuad);
@@ -209,13 +212,12 @@
     ${GLSL_COMMON}
     uniform vec2 uView;
     uniform float uDpr;
-    uniform float uBleedY;
-    uniform float uScrollY;
+    uniform float uStageTop;
     uniform float uPageW;
-    uniform vec4 uBox;       // text element box in CSS viewport px
+    uniform vec4 uBox;       // text element box in doc CSS px
     uniform vec4 uParams;    // (vis, isOut, parentStyle, hasParent)
     uniform vec2 uSeedOff;
-    uniform vec4 uParentBox; // parent block box in CSS viewport px
+    uniform vec4 uParentBox; // parent block box in doc CSS px
     uniform sampler2D uPaperLight;
     uniform sampler2D uPaperDark;
 
@@ -223,9 +225,9 @@
       float vis = clamp(uParams.x, 0.0, 1.0);
       if (vis >= 0.992) { gl_FragColor = vec4(0.0); return; }
 
-      vec2 vCss = vec2(gl_FragCoord.x / uDpr, (uView.y - gl_FragCoord.y / uDpr) - uBleedY);
-      vec2 docCss = vec2(vCss.x, vCss.y + uScrollY);
-      vec2 local = vCss - uBox.xy;
+      vec2 stageCss = vec2(gl_FragCoord.x / uDpr, uView.y - gl_FragCoord.y / uDpr);
+      vec2 docCss = vec2(stageCss.x, stageCss.y + uStageTop);
+      vec2 local = docCss - uBox.xy;
 
       vec2 bHalf = uBox.zw * 0.5 + vec2(3.0);
       float dBox = sdRoundBox(local - uBox.zw * 0.5, bHalf, min(4.0, min(bHalf.x, bHalf.y)));
@@ -263,7 +265,7 @@
       if (veilAlpha <= 0.002) { gl_FragColor = vec4(0.0); return; }
 
       vec3 cover = uParams.w > 0.5
-        ? evalCardFill(vCss - uParentBox.xy, uParentBox.zw, uParams.z, uPaperDark)
+        ? evalCardFill(docCss - uParentBox.xy, uParentBox.zw, uParams.z, uPaperDark)
         : sampleBodyPaper(docCss, uPageW, uPaperLight);
 
       gl_FragColor = vec4(cover * veilAlpha, veilAlpha);
@@ -277,15 +279,14 @@
     ${GLSL_COMMON}
     uniform vec2 uView;
     uniform float uDpr;
-    uniform float uBleedY;
-    uniform float uScrollY;
+    uniform float uStageTop;
     uniform float uPageW;
     uniform sampler2D uTex;
     uniform sampler2D uPaperLight;
     uniform sampler2D uPaperDark;
     uniform vec2 uTexel;
     uniform vec4 uParams;      // (vis, isOut, isCircle, hasParent)
-    uniform vec4 uParentBox;   // parent block box in CSS viewport px
+    uniform vec4 uParentBox;   // parent block box in doc CSS px
     uniform float uParentStyle;
     uniform vec2 uSeedOff;
     varying vec2 vUv;
@@ -348,10 +349,10 @@
       float veilAlpha = (1.0 - reveal) * feather;
       if (veilAlpha <= 0.002) { gl_FragColor = vec4(0.0); return; }
 
-      vec2 vCss = vec2(gl_FragCoord.x / uDpr, (uView.y - gl_FragCoord.y / uDpr) - uBleedY);
-      vec2 docCss = vec2(vCss.x, vCss.y + uScrollY);
+      vec2 stageCss = vec2(gl_FragCoord.x / uDpr, uView.y - gl_FragCoord.y / uDpr);
+      vec2 docCss = vec2(stageCss.x, stageCss.y + uStageTop);
       vec3 cover = uParams.w > 0.5
-        ? evalCardFill(vCss - uParentBox.xy, uParentBox.zw, uParentStyle, uPaperDark)
+        ? evalCardFill(docCss - uParentBox.xy, uParentBox.zw, uParentStyle, uPaperDark)
         : sampleBodyPaper(docCss, uPageW, uPaperLight);
 
       gl_FragColor = vec4(cover * veilAlpha, veilAlpha);
@@ -431,6 +432,10 @@
       return out;
     };
 
+    const probe = document.createElement("div");
+    probe.className = "press-lvh-probe";
+    probe.setAttribute("aria-hidden", "true");
+    document.body.appendChild(probe);
     document.body.appendChild(canvas);
 
     const maxViewport = gl.getParameter(gl.MAX_VIEWPORT_DIMS);
@@ -442,28 +447,31 @@
 
     stage = {
       canvas,
+      probe,
       gl,
       quadBuf,
       w: 0,
       h: 0,
+      cssW: 0,
+      cssH: 0,
+      docTop: NaN,
       dpr: 0,
-      bleedY: 0,
       maxDim,
       dirty: false,
       texCache: new WeakMap(),
       blockProg,
       blockLoc: loc(blockProg, [
-        "uQuad", "uView", "uVertBleedY", "uBleedY", "uDpr", "uScrollY", "uPageW",
+        "uQuad", "uView", "uVertStageTop", "uStageTop", "uDpr", "uPageW",
         "uBox", "uParams", "uSeedOff", "uPaperLight",
       ]),
       textProg,
       textLoc: loc(textProg, [
-        "uQuad", "uView", "uVertBleedY", "uBleedY", "uDpr", "uScrollY", "uPageW",
+        "uQuad", "uView", "uVertStageTop", "uStageTop", "uDpr", "uPageW",
         "uBox", "uParams", "uSeedOff", "uParentBox", "uPaperLight", "uPaperDark",
       ]),
       plateProg,
       plateLoc: loc(plateProg, [
-        "uQuad", "uView", "uVertBleedY", "uBleedY", "uDpr", "uScrollY", "uPageW",
+        "uQuad", "uView", "uVertStageTop", "uStageTop", "uDpr", "uPageW",
         "uTex", "uPaperLight", "uPaperDark", "uTexel", "uParams", "uParentBox",
         "uParentStyle", "uSeedOff",
       ]),
@@ -471,20 +479,43 @@
       paperDarkTex: makeFallbackTex(gl, [0, 0, 0, 0]),
     };
 
-    syncStageSize();
+    syncStageSize(window.scrollY);
     return stage;
   }
 
-  function syncStageSize() {
+  function naturalDocHeight() {
+    const mainEl = document.querySelector("main");
+    const contentBottom = mainEl
+      ? Math.floor(mainEl.getBoundingClientRect().bottom + window.scrollY)
+      : 0;
+    const probeH = stage && stage.probe ? stage.probe.clientHeight : 0;
+    return Math.max(contentBottom, window.innerHeight || 0, probeH, 1);
+  }
+
+  function syncStageSize(scrollY = window.scrollY) {
     if (!stage) return [1280, 900, 0];
     const vw = stage.canvas.clientWidth || docEl.clientWidth || window.innerWidth || 1280;
-    const vh = stage.canvas.clientHeight || docEl.clientHeight || window.innerHeight || 900;
-    const bleedY = Math.max(0, Math.round(-stage.canvas.offsetTop)) || 0;
+    const probeH = (stage.probe && stage.probe.clientHeight) || 0;
+    const vh = Math.max(window.innerHeight || 0, probeH) || 900;
+    const pageH = cachedPageH > 0 ? cachedPageH : naturalDocHeight();
+    const stageCssH = Math.max(1, Math.min(pageH, Math.ceil(vh + STAGE_BLEED_Y * 2)));
+    const maxDocTop = Math.max(0, pageH - stageCssH);
+    const quantTop = Math.round((scrollY - STAGE_BLEED_Y) / STAGE_STEP_Y) * STAGE_STEP_Y;
+    const docTop = Math.max(-STAGE_TOP_OVERSCROLL, Math.min(maxDocTop, quantTop));
+
+    if (stage.cssH !== stageCssH) {
+      stage.cssH = stageCssH;
+      stage.canvas.style.height = stageCssH + "px";
+    }
+    if (stage.docTop !== docTop) {
+      stage.docTop = docTop;
+      stage.canvas.style.top = docTop + "px";
+    }
+
     const maxDim = stage.maxDim || 4096;
-    const dpr = Math.min(window.devicePixelRatio || 1, 2, maxDim / Math.max(vw, vh, 1));
+    const dpr = Math.min(window.devicePixelRatio || 1, 2, maxDim / Math.max(vw, stageCssH, 1));
     const pw = Math.max(1, Math.round(vw * dpr));
-    const ph = Math.max(1, Math.round(vh * dpr));
-    stage.bleedY = bleedY;
+    const ph = Math.max(1, Math.round(stageCssH * dpr));
     if (stage.w !== pw || stage.h !== ph || stage.dpr !== dpr) {
       stage.w = pw;
       stage.h = ph;
@@ -493,7 +524,8 @@
       stage.canvas.height = ph;
       stage.gl.viewport(0, 0, pw, ph);
     }
-    return [vw, vh, bleedY];
+    stage.cssW = vw;
+    return [vw, stageCssH, docTop];
   }
 
   function createTextureFromImg(img, repeat) {
@@ -563,10 +595,9 @@
       gl.enableVertexAttribArray(L.aUnit);
       gl.vertexAttribPointer(L.aUnit, 2, gl.FLOAT, false, 0, 0);
       gl.uniform2f(L.uView, 128, 128);
-      gl.uniform1f(L.uVertBleedY, 0);
-      gl.uniform1f(L.uBleedY, 0);
+      gl.uniform1f(L.uVertStageTop, 0);
+      gl.uniform1f(L.uStageTop, 0);
       gl.uniform1f(L.uDpr, 1);
-      gl.uniform1f(L.uScrollY, 0);
       gl.uniform1f(L.uPageW, 128);
       gl.uniform4f(L.uQuad, 0, 0, 1, 1);
       if (L.uBox) gl.uniform4f(L.uBox, 0, 0, 1, 1);
@@ -724,18 +755,16 @@
     activePlates.length = 0;
     activeBlocks.length = 0;
 
-    const [vw, stageH, bleedY] = syncStageSize();
     const scrollY = window.scrollY;
+    const [vw, stageH, stageTop] = syncStageSize(scrollY);
     const pageW = cachedPageW || vw;
-    const minVisY = -bleedY - 32;
-    const maxVisY = stageH - bleedY + 32;
+    const minDocY = stageTop - 32;
+    const maxDocY = stageTop + stageH + 32;
 
     for (let i = 0; i < items.length; i++) {
       const item = items[i];
       if (!item.res || !item.res.gl) continue;
-      const top = item.docTop - scrollY;
-      const bottom = item.docBottom - scrollY;
-      if (bottom < minVisY || top > maxVisY) continue;
+      if (item.docBottom < minDocY || item.docTop > maxDocY) continue;
       if (item.kind === "block") activeBlocks.push(item);
       else if (item.kind === "text" || item.kind === "rule") activeTexts.push(item);
       else activePlates.push(item);
@@ -765,10 +794,9 @@
       gl.enableVertexAttribArray(L.aUnit);
       gl.vertexAttribPointer(L.aUnit, 2, gl.FLOAT, false, 0, 0);
       gl.uniform2f(L.uView, vw, stageH);
-      gl.uniform1f(L.uVertBleedY, bleedY);
-      gl.uniform1f(L.uBleedY, bleedY);
+      gl.uniform1f(L.uVertStageTop, stageTop);
+      gl.uniform1f(L.uStageTop, stageTop);
       gl.uniform1f(L.uDpr, stage.dpr);
-      gl.uniform1f(L.uScrollY, scrollY);
       gl.uniform1f(L.uPageW, pageW);
       gl.uniform1i(L.uPaperLight, 0);
       gl.uniform1i(L.uPaperDark, 1);
@@ -776,7 +804,7 @@
       for (let i = 0; i < activeTexts.length; i++) {
         const it = activeTexts[i];
         const x = it.docLeft;
-        const y = it.docTop - scrollY;
+        const y = it.docTop;
         const out = phaseOf(it) === "out" ? 1 : 0;
         const pb = it.parentBlock;
         gl.uniform4f(L.uQuad, x - 8, y - 8, it.w + 16, it.h + 16);
@@ -785,7 +813,7 @@
         const hasParent = Boolean(pb && pb.vis > 0);
         if (hasParent) {
           gl.uniform4f(L.uParams, it.vis, out, pb.blockStyle, 1);
-          gl.uniform4f(L.uParentBox, pb.docLeft, pb.docTop - scrollY, pb.w, pb.h);
+          gl.uniform4f(L.uParentBox, pb.docLeft, pb.docTop, pb.w, pb.h);
         } else {
           gl.uniform4f(L.uParams, it.vis, out, 0, 0);
           gl.uniform4f(L.uParentBox, 0, 0, 1, 1);
@@ -801,10 +829,9 @@
       gl.enableVertexAttribArray(L.aUnit);
       gl.vertexAttribPointer(L.aUnit, 2, gl.FLOAT, false, 0, 0);
       gl.uniform2f(L.uView, vw, stageH);
-      gl.uniform1f(L.uVertBleedY, bleedY);
-      gl.uniform1f(L.uBleedY, bleedY);
+      gl.uniform1f(L.uVertStageTop, stageTop);
+      gl.uniform1f(L.uStageTop, stageTop);
       gl.uniform1f(L.uDpr, stage.dpr);
-      gl.uniform1f(L.uScrollY, scrollY);
       gl.uniform1f(L.uPageW, pageW);
       gl.uniform1i(L.uPaperLight, 0);
       gl.uniform1i(L.uPaperDark, 1);
@@ -815,7 +842,7 @@
         const it = activePlates[i];
         const res = it.res;
         const x = it.docLeft;
-        const y = it.docTop - scrollY;
+        const y = it.docTop;
         const out = phaseOf(it) === "out" ? 1 : 0;
         const pb = it.parentBlock;
         const pw = Math.max(32, it.w * stage.dpr);
@@ -826,7 +853,7 @@
         const hasParent = Boolean(pb && pb.vis > 0);
         gl.uniform4f(L.uParams, it.vis, out, res.isCircle, hasParent ? 1 : 0);
         if (hasParent) {
-          gl.uniform4f(L.uParentBox, pb.docLeft, pb.docTop - scrollY, pb.w, pb.h);
+          gl.uniform4f(L.uParentBox, pb.docLeft, pb.docTop, pb.w, pb.h);
           gl.uniform1f(L.uParentStyle, pb.blockStyle);
         } else {
           gl.uniform4f(L.uParentBox, 0, 0, 1, 1);
@@ -845,17 +872,16 @@
       gl.enableVertexAttribArray(L.aUnit);
       gl.vertexAttribPointer(L.aUnit, 2, gl.FLOAT, false, 0, 0);
       gl.uniform2f(L.uView, vw, stageH);
-      gl.uniform1f(L.uVertBleedY, bleedY);
-      gl.uniform1f(L.uBleedY, bleedY);
+      gl.uniform1f(L.uVertStageTop, stageTop);
+      gl.uniform1f(L.uStageTop, stageTop);
       gl.uniform1f(L.uDpr, stage.dpr);
-      gl.uniform1f(L.uScrollY, scrollY);
       gl.uniform1f(L.uPageW, pageW);
       gl.uniform1i(L.uPaperLight, 0);
 
       for (let i = 0; i < activeBlocks.length; i++) {
         const it = activeBlocks[i];
         const x = it.docLeft;
-        const y = it.docTop - scrollY;
+        const y = it.docTop;
         const out = phaseOf(it) === "out" ? 1 : 0;
         const isHeader = it.blockStyle === 0;
         const qx = isHeader ? x : x - 10;
@@ -1128,16 +1154,13 @@
   }
 
   function cacheLayout() {
-    if (stage) syncStageSize();
-    cachedInnerH = window.innerHeight;
-    const stageLvh =
-      stage && stage.canvas.clientHeight > stage.bleedY * 2
-        ? stage.canvas.clientHeight - stage.bleedY * 2
-        : 0;
-    cachedVh = Math.max(cachedInnerH, stageLvh);
-    cachedPageW = docEl.clientWidth || window.innerWidth;
     const sy = window.scrollY;
-    cachedPageH = docEl.scrollHeight;
+    cachedInnerH = window.innerHeight;
+    const probeH = stage && stage.probe ? stage.probe.clientHeight : 0;
+    cachedVh = Math.max(cachedInnerH, probeH);
+    cachedPageW = docEl.clientWidth || window.innerWidth;
+    cachedPageH = naturalDocHeight();
+    if (stage) syncStageSize(sy);
     for (const item of items) {
       const r = itemViewportRect(item);
       item.docLeft = r.left;
@@ -1313,7 +1336,7 @@
     }
     resizeObs.observe(docEl);
     if (mainEl) resizeObs.observe(mainEl);
-    if (stage) resizeObs.observe(stage.canvas);
+    if (stage && stage.probe) resizeObs.observe(stage.probe);
   }
 
   function parsePlateVariants(el, box) {
