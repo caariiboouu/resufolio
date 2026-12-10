@@ -128,6 +128,35 @@ canvas.xiv-defect-gl {
   background-size: 100% 100%;
 }
 
+/* Subtle static letterpress contour irregularity on dark display headings & rules */
+.xiv-surface-ready .hero h1,
+.xiv-surface-ready .page-header h1,
+.xiv-surface-ready .resume-title h1,
+.xiv-surface-ready .plate-open .spread-copy h2,
+.xiv-surface-ready .plate-paper .spread-copy h2,
+.xiv-surface-ready .section-heading h2,
+.xiv-surface-ready .footer-lead h2,
+.xiv-surface-ready .project h3,
+.xiv-surface-ready hr,
+.xiv-surface-ready .ink-rule {
+  filter: url(#xiv-ink-edge);
+}
+
+@media (prefers-contrast: more) {
+  .xiv-surface-ready .hero h1,
+  .xiv-surface-ready .page-header h1,
+  .xiv-surface-ready .resume-title h1,
+  .xiv-surface-ready .plate-open .spread-copy h2,
+  .xiv-surface-ready .plate-paper .spread-copy h2,
+  .xiv-surface-ready .section-heading h2,
+  .xiv-surface-ready .footer-lead h2,
+  .xiv-surface-ready .project h3,
+  .xiv-surface-ready hr,
+  .xiv-surface-ready .ink-rule {
+    filter: none;
+  }
+}
+
 hr,
 .ink-rule {
   border: 0;
