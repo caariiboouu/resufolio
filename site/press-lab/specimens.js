@@ -893,11 +893,15 @@ async function renderWoodcutSpecimen(ctx, w, h, stock, opts, stats) {
     const d = idata.data;
     const [kr, kg, kb] = hexToRgb01(key).map((c) => Math.round(c * 255));
 
-    // Convert paper-toned woodcut scan into pure transparent key-ink alpha mask
+    // Convert transparent woodcut scan into pure key-ink alpha mask
     for (let i = 0; i < d.length; i += 4) {
+      const srcA = d[i + 3] / 255;
+      if (srcA < 0.04) {
+        d[i + 3] = 0;
+        continue;
+      }
       const lum = (0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2]) / 255;
-      // Smooth threshold: paper (~0.82+) → 0 alpha, dark woodcut ink (~0.18) → 255 alpha
-      const inkA = Math.max(0, Math.min(1, (0.76 - lum) / 0.54));
+      const inkA = Math.max(0, Math.min(1, ((0.82 - lum) / 0.62) * srcA));
       d[i] = kr;
       d[i + 1] = kg;
       d[i + 2] = kb;

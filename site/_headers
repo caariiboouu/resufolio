@@ -13,6 +13,9 @@
 /press.js
   Cache-Control: public, max-age=0, must-revalidate
 
+/xiv-surface.js
+  Cache-Control: public, max-age=0, must-revalidate
+
 /ink-math.js
   Cache-Control: public, max-age=0, must-revalidate
 

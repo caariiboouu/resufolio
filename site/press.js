@@ -120,8 +120,11 @@
       return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - r;
     }
 
+    uniform float uPaperTile;
+
     vec3 sampleBodyPaper(vec2 docCss, float pageW, sampler2D paperLight) {
-      vec3 base = texture2D(paperLight, fract(docCss / 256.0)).rgb;
+      float tile = max(uPaperTile, 1.0);
+      vec3 base = texture2D(paperLight, fract(docCss / tile)).rgb;
       vec2 rg = vec2((docCss.x - 0.14 * pageW) / 1100.0, docCss.y / 760.0);
       float ra = 0.24 * clamp(1.0 - length(rg) / 0.72, 0.0, 1.0);
       return mix(base, vec3(1.0, 0.9804, 0.9333), ra);
@@ -836,21 +839,23 @@
       blockProg,
       blockLoc: loc(blockProg, [
         "uQuad", "uMaskQuad", "uView", "uVertStageTop", "uStageTop", "uDpr", "uPageW",
-        "uBox", "uParams", "uSeedOff", "uPaperLight", "uNoise",
+        "uBox", "uParams", "uSeedOff", "uPaperLight", "uPaperTile", "uNoise",
       ]),
       textProg,
       textLoc: loc(textProg, [
         "uQuad", "uView", "uVertStageTop", "uStageTop", "uDpr", "uPageW",
-        "uBox", "uParams", "uSeedOff", "uParentBox", "uPaperLight", "uPaperDark", "uNoise",
+        "uBox", "uParams", "uSeedOff", "uParentBox", "uPaperLight", "uPaperDark", "uPaperTile", "uNoise",
       ]),
       plateProg,
       plateLoc: loc(plateProg, [
         "uQuad", "uView", "uVertStageTop", "uStageTop", "uDpr", "uPageW",
-        "uTex", "uPaperLight", "uPaperDark", "uNoise", "uTexel", "uParams", "uParentBox",
+        "uTex", "uPaperLight", "uPaperDark", "uPaperTile", "uNoise", "uTexel", "uParams", "uParentBox",
         "uParentStyle", "uSeedOff",
       ]),
       paperLightTex: makeFallbackTex(gl, [231, 222, 202, 255]),
       paperDarkTex: makeFallbackTex(gl, [0, 0, 0, 0]),
+      paperTileCss: 256.0,
+      hasProceduralPaper: false,
     };
 
     syncStageSize(window.scrollY);
@@ -991,6 +996,7 @@
       gl.uniform4f(L.uParams, 0.5, 0, 0, 0);
       gl.uniform2f(L.uSeedOff, 0, 0);
       if (L.uPaperLight) gl.uniform1i(L.uPaperLight, 0);
+      if (L.uPaperTile) gl.uniform1f(L.uPaperTile, stage.paperTileCss || 256.0);
       if (L.uPaperDark) gl.uniform1i(L.uPaperDark, 1);
       if (L.uTex) gl.uniform1i(L.uTex, 2);
       if (L.uNoise) gl.uniform1i(L.uNoise, 3);
@@ -1002,9 +1008,37 @@
     gl.clear(gl.COLOR_BUFFER_BIT);
   }
 
+  function applyProceduralPaperLight(source, tileCss) {
+    if (!stage || !source) return;
+    const { gl } = stage;
+    const tex = gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D, tex);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.REPEAT);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.REPEAT);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    try {
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, source);
+    } catch (_err) {
+      gl.deleteTexture(tex);
+      return;
+    }
+    stage.paperLightTex = tex;
+    stage.paperTileCss = tileCss || 1024.0;
+    stage.hasProceduralPaper = true;
+    stage.glDirty = true;
+    stage.needsFullClear = true;
+  }
+
+  window.__pressSetPaperLight = (source, tileCss) => {
+    applyProceduralPaperLight(source, tileCss);
+  };
+
   function uploadPaperTextures() {
     if (!stage) return;
-    if (paperImgs.light) {
+    if (window.__xivPaperTile && window.__xivPaperTile.canvas) {
+      applyProceduralPaperLight(window.__xivPaperTile.canvas, window.__xivPaperTile.tileCss);
+    } else if (paperImgs.light && !stage.hasProceduralPaper) {
       const lt = getImageTexture(paperImgs.light, true);
       if (lt) stage.paperLightTex = lt;
     }
@@ -1371,6 +1405,7 @@
           gl.uniform1f(L.uDpr, stage.dpr);
           gl.uniform1f(L.uPageW, pageW);
           gl.uniform1i(L.uPaperLight, 0);
+          if (L.uPaperTile) gl.uniform1f(L.uPaperTile, stage.paperTileCss || 256.0);
           gl.uniform1i(L.uPaperDark, 1);
           if (L.uNoise) gl.uniform1i(L.uNoise, 3);
         }
@@ -1415,6 +1450,7 @@
           gl.uniform1f(L.uDpr, stage.dpr);
           gl.uniform1f(L.uPageW, pageW);
           gl.uniform1i(L.uPaperLight, 0);
+          if (L.uPaperTile) gl.uniform1f(L.uPaperTile, stage.paperTileCss || 256.0);
           gl.uniform1i(L.uPaperDark, 1);
           gl.uniform1i(L.uTex, 2);
           if (L.uNoise) gl.uniform1i(L.uNoise, 3);
@@ -1457,6 +1493,7 @@
       gl.uniform1f(L.uDpr, stage.dpr);
       gl.uniform1f(L.uPageW, pageW);
       gl.uniform1i(L.uPaperLight, 0);
+      if (L.uPaperTile) gl.uniform1f(L.uPaperTile, stage.paperTileCss || 256.0);
       if (L.uNoise) gl.uniform1i(L.uNoise, 3);
 
       for (let i = 0; i < activeBlocks.length; i++) {
