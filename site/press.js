@@ -132,6 +132,10 @@
 
     vec3 evalCardFill(vec2 localCss, vec2 boxSize, float style, sampler2D paperDark,
                       vec2 docCss, float pageW, sampler2D paperLight) {
+      if (uPaperTile > 512.0 && style < 2.5) {
+        vec2 orig = style > 0.5 ? vec2(1.0) : vec2(0.0);
+        return texture2D(paperDark, fract((localCss - orig) / uPaperTile)).rgb;
+      }
       if (style < 0.5) {
         float t = clamp(localCss.y / max(boxSize.y, 1.0), 0.0, 1.0);
         return mix(vec3(0.0902, 0.0902, 0.0863), vec3(0.102, 0.102, 0.098), t);
@@ -1014,9 +1018,7 @@
     gl.clear(gl.COLOR_BUFFER_BIT);
   }
 
-  function applyProceduralPaperLight(source, tileCss) {
-    if (!stage || !source) return;
-    const { gl } = stage;
+  function uploadRepeatCanvasTex(gl, source) {
     const tex = gl.createTexture();
     gl.bindTexture(gl.TEXTURE_2D, tex);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.REPEAT);
@@ -1027,24 +1029,37 @@
       gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, source);
     } catch (_err) {
       gl.deleteTexture(tex);
-      return;
+      return null;
     }
+    return tex;
+  }
+
+  function applyProceduralPaperLight(source, tileCss, darkSource) {
+    if (!stage || !source) return;
+    const { gl } = stage;
+    const tex = uploadRepeatCanvasTex(gl, source);
+    if (!tex) return;
     stage.paperLightTex = tex;
-    stage.paperDarkTex = makeFallbackTex(gl, [0, 0, 0, 0]);
+    const darkTex = darkSource ? uploadRepeatCanvasTex(gl, darkSource) : null;
+    stage.paperDarkTex = darkTex || makeFallbackTex(gl, [26, 26, 25, 255]);
     stage.paperTileCss = tileCss || 1024.0;
     stage.hasProceduralPaper = true;
-    stage.glDirty = true;
+    glDirty = true;
     stage.needsFullClear = true;
   }
 
-  window.__pressSetPaperLight = (source, tileCss) => {
-    applyProceduralPaperLight(source, tileCss);
+  window.__pressSetPaperLight = (source, tileCss, darkSource) => {
+    applyProceduralPaperLight(source, tileCss, darkSource);
   };
 
   function uploadPaperTextures() {
     if (!stage) return;
     if (window.__xivPaperTile && window.__xivPaperTile.canvas) {
-      applyProceduralPaperLight(window.__xivPaperTile.canvas, window.__xivPaperTile.tileCss);
+      applyProceduralPaperLight(
+        window.__xivPaperTile.canvas,
+        window.__xivPaperTile.tileCss,
+        window.__xivPaperTile.darkCanvas
+      );
     } else if (paperImgs.light && !stage.hasProceduralPaper) {
       const lt = getImageTexture(paperImgs.light, true);
       if (lt) stage.paperLightTex = lt;
