@@ -24,7 +24,7 @@
    ========================================================================== */
 
 import * as THREE from "/vendor/three-0.175.0/three.module.min.js";
-import { buildPressRun } from "/press-lab/press-model.js";
+import { buildPressRun, evalInkState } from "/press-lab/press-model.js";
 
 const TILE_CSS = 1024;
 const STAGE_BLEED_Y = 512;
@@ -348,33 +348,46 @@ void main() {
   float runGrad = dot(normDoc, uInkGradDir) * uInkGradAmp * 2.6;
   float ghostBand = sin((um.y / max(uGhostPeriodUm, 20000.0)) * 6.2831853 + uGhostPhase) * uGhostAmp * 2.2;
 
+  // Shared continuous ink-state field I(p) in [-1, +1] matching JS evalInkState() bit-for-bit:
+  //   I < -0.18 → starved / too-little-ink section (lighter tone + heavier rag-paper tooth salting)
+  //   I > +0.18 → heavy / too-much-ink section (solid flooded lampblack, salting suppressed)
+  float broadInk = pressValueNoise(docCss / 245.0, uSeed + 733u);
+  float medInk = pressValueNoise(docCss / 112.0, uSeed + 757u);
+  float inkField = clamp((broadInk - 0.5) * 1.52 + (medInk - 0.5) * 1.02, -1.0, 1.0);
+
+  float starveZone = smoothstep(-0.16, -0.64, inkField);
+  float heavyZone = smoothstep(0.16, 0.58, inkField);
+  float dampHeavy = 1.0 - heavyZone * 0.86;
+
   float sortPocket = pressValueNoise(docCss / 13.0, uSeed + 711u);
   float lowSort = smoothstep(0.74, 0.98, sortPocket);
-  float inkStarve = clamp(max(0.0, -runGrad - ghostBand) * 1.15 + lowSort * 0.18, 0.0, 0.24);
+  float inkStarve = clamp(
+    max(0.0, -runGrad - ghostBand) * 1.15 + lowSort * 0.16 + starveZone * 0.34,
+    0.0,
+    0.44
+  );
 
-  // 1. Paper Tooth Salting — deep valleys reach ~0.92 * paper so light hairline outlines
-  //    (--rule ≈ 0.76, --rule-strong ≈ 0.65) visibly break & salt while body copy stays crisp!
+  // 1. Paper Tooth Salting — amplifies inside starved zones, drops cleanly in heavy over-inked zones
   float microGrain = pressValueNoise(docCss / 1.8, uSeed + 313u);
-  float valleyRaw = (1.0 - tooth) * 0.56 + (1.0 - microGrain) * 0.44 + inkStarve * 0.24;
-  float saltCore = smoothstep(0.68, 0.88, valleyRaw);
-  float saltPin = smoothstep(0.79, 0.94, valleyRaw);
-  float hairlineBreak = smoothstep(0.87, 0.97, valleyRaw);
+  float valleyRaw = (1.0 - tooth) * 0.56 + (1.0 - microGrain) * 0.44 + inkStarve * 0.28 - heavyZone * 0.22;
+  float saltCore = smoothstep(0.66, 0.87, valleyRaw) * dampHeavy;
+  float saltPin = smoothstep(0.78, 0.93, valleyRaw) * dampHeavy;
+  float hairlineBreak = smoothstep(0.86, 0.97, valleyRaw) * dampHeavy;
 
-  // 2. Rag Fiber Breakthrough — cotton strands align with paper without chewing body text
+  // 2. Rag Fiber Breakthrough — amplified gently in starved zones, suppressed in heavy zones
   float fiberMask = smoothstep(0.50, 0.94, abs(fibers));
   float fiberCrest = smoothstep(0.84, 0.99, abs(fibers));
-  float fiberLift = max(fiberMask * 0.28, fiberCrest * 0.62);
+  float fiberLift = max(fiberMask * (0.26 + starveZone * 0.14), fiberCrest * 0.60) * dampHeavy;
 
-  // 3. Formation Mottle & Press-Run Starvation
-  float mottleLift = smoothstep(0.34, 0.64, 0.85 - formation) * 0.12 + inkStarve * 0.48;
+  // 3. Formation Mottle & Press-Run Starvation Lift (gives starved text sections a distinct lighter impression)
+  float mottleLift = (smoothstep(0.34, 0.64, 0.85 - formation) * 0.12 + inkStarve * 0.56) * (1.0 - heavyZone * 0.78);
 
-  // 4. Sparse Crisp Micro-Nicks & Hairline Breaks (breaks outlines & rules cleanly without over-chewing body copy)
-  float microNick = pixelNick(docCss, 28.0, 0.085, uSeed + 619u, 0.7, 1.45);
+  // 4. Sparse Crisp Micro-Nicks & Hairline Breaks (rarely happen where ink is heavily over-flooded)
+  float microNick = pixelNick(docCss, 28.0, 0.085, uSeed + 619u, 0.7, 1.45) * (1.0 - heavyZone * 0.90);
 
-  // Combined lift for ALL elements on light paper (dark copy, muted text, teal links,
-  // dark rules, hairline borders, outline buttons, card frames, woodcut strokes)
+  // Combined lift for ALL elements on light paper
   float textLift = max(
-    mottleLift * 0.80 + saltCore * 0.22 + saltPin * 0.28 + hairlineBreak * 0.36,
+    mottleLift * 0.82 + saltCore * 0.24 + saltPin * 0.30 + hairlineBreak * 0.36,
     max(fiberLift, microNick * 0.94)
   );
   textLift = clamp(textLift, 0.0, 0.98);
@@ -417,11 +430,13 @@ void main() {
     float darkSalt = smoothstep(0.66, 0.92, valleyRaw);
     float solidLift = clamp(
       0.105 +
-      grainRidge * 0.052 +
+      grainRidge * (0.044 + starveZone * 0.030) * (1.0 - heavyZone * 0.55) +
       (0.52 - formation) * 0.045 +
       max(0.0, -ghostBand) * 0.08 +
-      fiberMask * 0.042 +
-      darkSalt * 0.068 +
+      starveZone * 0.032 -
+      heavyZone * 0.022 +
+      fiberMask * 0.042 * (1.0 - heavyZone * 0.6) +
+      darkSalt * 0.068 * dampHeavy +
       microNick * 0.055,
       0.0,
       0.245
@@ -892,15 +907,114 @@ function initXivSurface() {
     });
   }
 
+  const ZONE_BLOCK_SEL =
+    "main h1, main h2, main h3, main p, main li, main .pull-quote, main .plate-label";
+
+  let inkZoneStats = { total: 0, heavy: 0, light: 0 };
+
+  /**
+   * Wrap plain text nodes inside editorial copy blocks into zero-reflow 2–3 word spans
+   * so sections of text within a heading or paragraph can receive heavy/over-inked or
+   * starved/light-inked press variation matching the GPU's exact I(p) field.
+   */
+  function ensureInkRunSpans(root = document) {
+    const blocks = root.querySelectorAll ? root.querySelectorAll(ZONE_BLOCK_SEL) : [];
+    for (let i = 0; i < blocks.length; i++) {
+      const block = blocks[i];
+      if (block.dataset.xivZoned === "1") continue;
+      if (block.closest(".btn, .btn-row, .tag-list, .footer-links, .resume-actions, .resume-contact")) continue;
+      block.dataset.xivZoned = "1";
+
+      const walker = document.createTreeWalker(block, NodeFilter.SHOW_TEXT);
+      const textNodes = [];
+      let n;
+      while ((n = walker.nextNode())) {
+        if (!n.nodeValue || !n.nodeValue.trim()) continue;
+        if (n.parentElement && n.parentElement.closest("script, style, svg, code, pre, .xiv-run")) continue;
+        textNodes.push(n);
+      }
+
+      for (let t = 0; t < textNodes.length; t++) {
+        const tn = textNodes[t];
+        const parts = tn.nodeValue.match(/\S+\s*/g);
+        if (!parts || parts.length === 0) continue;
+        const frag = document.createDocumentFragment();
+        // Per-word spans allow smooth continuous gradient transitions across heavy/starved zones
+        for (let k = 0; k < parts.length; k++) {
+          const span = document.createElement("span");
+          span.className = "xiv-run";
+          span.textContent = parts[k];
+          frag.appendChild(span);
+        }
+        tn.parentNode.replaceChild(frag, tn);
+      }
+    }
+  }
+
+  /**
+   * Assign continuous heavy/starved ink-density factors (`--xiv-h`, `--xiv-l`) to each word
+   * using the EXACT same deterministic `evalInkState(cx, cy, seed)` field as `DEFECT_FRAG`.
+   */
+  function classifyInkZones(root = document) {
+    if (!currentRun) return;
+    ensureInkRunSpans(root);
+    const seed = currentRun.seed;
+    const sy = window.scrollY || 0;
+    const sx = window.scrollX || 0;
+    const runs = document.querySelectorAll("span.xiv-run");
+    let heavy = 0;
+    let light = 0;
+
+    for (let i = 0; i < runs.length; i++) {
+      const span = runs[i];
+      const r = span.getBoundingClientRect();
+      if (r.width < 1 || r.height < 1) continue;
+      const cx = r.left + sx + r.width * 0.5;
+      const cy = r.top + sy + r.height * 0.5;
+      const ink = evalInkState(cx, cy, seed);
+
+      // Smooth ramp from |ink| = 0.14 → 0.65 (zero abrupt bold/gray jumps!)
+      const h = ink > 0.14 ? Math.min(1, (ink - 0.14) / 0.50) : 0;
+      const l = ink < -0.14 ? Math.min(1, (-ink - 0.14) / 0.50) : 0;
+
+      let nextClass = "xiv-run";
+      if (h > 0.02) {
+        nextClass = "xiv-run xiv-ink-heavy";
+        span.style.setProperty("--xiv-h", h.toFixed(3));
+        span.style.removeProperty("--xiv-l");
+        if (ink > 0.22) heavy++;
+      } else if (l > 0.02) {
+        nextClass = "xiv-run xiv-ink-light";
+        span.style.setProperty("--xiv-l", l.toFixed(3));
+        span.style.removeProperty("--xiv-h");
+        if (ink < -0.22) light++;
+      } else {
+        span.style.removeProperty("--xiv-h");
+        span.style.removeProperty("--xiv-l");
+      }
+      if (span.className !== nextClass) {
+        span.className = nextClass;
+      }
+    }
+    inkZoneStats = { total: runs.length, heavy, light };
+  }
+
   applyPageSeed(true);
+  classifyInkZones(document);
   renderDefectStage(true);
   docEl.classList.add("xiv-surface-ready");
 
   window.addEventListener("scroll", () => scheduleRender(false), { passive: true });
-  window.addEventListener("resize", () => scheduleRender(true), { passive: true });
+  window.addEventListener("resize", () => {
+    classifyInkZones(document);
+    scheduleRender(true);
+  }, { passive: true });
 
   if (document.fonts && document.fonts.ready) {
-    document.fonts.ready.then(() => scheduleRender(true)).catch(() => {});
+    document.fonts.ready.then(() => {
+      classifyInkZones(document);
+      scheduleRender(true);
+    }).catch(() => {});
   }
 
   // Observe data-ink-bg, data-ink-text, and html.press-boot transitions so paper-knockout
@@ -938,12 +1052,17 @@ function initXivSurface() {
   });
 
   document.body.addEventListener("htmx:afterSwap", () => {
-    // Immediately re-sync knockout rects (header stays lit, new pending <main> blocks stay clear)
+    // Classify ink-density zones on the newly swapped <main> and refresh rects
+    const mainEl = document.querySelector("main");
+    if (mainEl) classifyInkZones(mainEl);
     collectRects();
     renderKnockoutLayer();
     stageTop = -99999;
     scheduleRender(true);
-    setTimeout(() => scheduleRender(true), 180);
+    setTimeout(() => {
+      classifyInkZones(document);
+      scheduleRender(true);
+    }, 180);
   });
 
   if (contrastMq && contrastMq.addEventListener) {
@@ -975,6 +1094,7 @@ function initXivSurface() {
       darkCount: defectUniforms.uDarkCount.value,
       knockoutCount: knockoutRects.length,
       exclCount: defectUniforms.uExclCount.value,
+      inkZones: inkZoneStats,
       renderCount,
       bakeCount,
       bakeMs,

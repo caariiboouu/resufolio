@@ -428,3 +428,49 @@ export function worstCaseKeyContrast(stockId, opts = {}) {
 
   return contrastRatio(printedInk, worstPaper);
 }
+
+/**
+ * Deterministic 2D value noise matching GLSL `pressValueNoise` bit-for-bit via PCG2D.
+ * @param {number} px
+ * @param {number} py
+ * @param {number} salt
+ * @returns {number}
+ */
+export function pressValueNoise2D(px, py, salt) {
+  const ix = Math.floor(px);
+  const iy = Math.floor(py);
+  const fx = px - ix;
+  const fy = py - iy;
+  const ux = fx * fx * (3 - 2 * fx);
+  const uy = fy * fy * (3 - 2 * fy);
+  const sx = Math.imul(salt >>> 0, 747796405) >>> 0;
+  const sy = Math.imul(salt >>> 0, 2891336453) >>> 0;
+  const rnd = (cx, cy) => {
+    const [hx] = pressHash2(((cx | 0) + sx) >>> 0, ((cy | 0) + sy) >>> 0);
+    return hx / 4294967296;
+  };
+  const a = rnd(ix, iy);
+  const b = rnd(ix + 1, iy);
+  const d = rnd(ix, iy + 1);
+  const e = rnd(ix + 1, iy + 1);
+  return (a + (b - a) * ux) * (1 - uy) + (d + (e - d) * ux) * uy;
+}
+
+/**
+ * Shared continuous ink-state field I(p) in [-1, +1] matching DEFECT_FRAG in xiv-surface.js:
+ *   • I < -0.26 → starved / too-little-ink section (lighter, more paper tooth salting)
+ *   • I > +0.26 → heavy / too-much-ink section (darker, slightly swollen spread, zero salting)
+ * @param {number} docX
+ * @param {number} docY
+ * @param {number} seed
+ * @returns {number}
+ */
+export function evalInkState(docX, docY, seed) {
+  const s = seed >>> 0;
+  // Broad platen/roller patches (~6.5 cm) + medium pressure drift (~3 cm) so ink density
+  // swells and fades smoothly across whole sections of text rather than jumping per word
+  const broad = pressValueNoise2D(docX / 245.0, docY / 245.0, (s + 733) >>> 0);
+  const med = pressValueNoise2D(docX / 112.0, docY / 112.0, (s + 757) >>> 0);
+  const raw = (broad - 0.5) * 1.52 + (med - 0.5) * 1.02;
+  return Math.max(-1, Math.min(1, raw));
+}

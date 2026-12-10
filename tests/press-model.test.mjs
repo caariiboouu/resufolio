@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import {
   PAPER_STOCKS,
   buildPressRun,
+  evalInkState,
   fnv1a64,
   pressHash2,
   sheetSeed24,
@@ -107,4 +108,20 @@ test("Worst-case WCAG contrast clears 4.5:1 on every stock preset (XIV §11)", (
     assert.ok(normal >= 4.5, `${id} normal worst-case contrast ${normal.toFixed(2)} < 4.5`);
     assert.ok(clean >= normal, `${id} clean proof contrast should be >= normal`);
   }
+});
+
+test("Shared ink-state field evalInkState is deterministic and spans both heavy and starved zones", () => {
+  const seed = sheetSeed24("site/cuthriell/book-rag");
+  assert.equal(evalInkState(120, 340, seed), evalInkState(120, 340, seed));
+  let heavy = 0;
+  let starved = 0;
+  const total = 1000;
+  for (let i = 0; i < total; i++) {
+    const v = evalInkState((i * 197) % 6000, Math.floor(i / 20) * 140, seed);
+    assert.ok(v >= -1 && v <= 1);
+    if (v > 0.25) heavy++;
+    if (v < -0.25) starved++;
+  }
+  assert.ok(heavy / total > 0.10 && heavy / total < 0.35, `heavy ratio ${heavy / total}`);
+  assert.ok(starved / total > 0.10 && starved / total < 0.35, `starved ratio ${starved / total}`);
 });

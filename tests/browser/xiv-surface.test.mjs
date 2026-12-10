@@ -29,6 +29,9 @@ test("Homepage mounts Three.js WebGL2 procedural paper and dark print-defect ove
   assert.ok(state.seed > 0);
   assert.ok(state.darkCount >= 4, `expected dark blocks on home, got ${state.darkCount}`);
   assert.ok(state.exclCount >= 1, `expected avatar exclusion on home, got ${state.exclCount}`);
+  assert.ok(state.inkZones && state.inkZones.total > 40, `expected tagged ink runs, got ${JSON.stringify(state.inkZones)}`);
+  assert.ok(state.inkZones.heavy > 0, `expected heavy-ink text sections, got ${JSON.stringify(state.inkZones)}`);
+  assert.ok(state.inkZones.light > 0, `expected light-ink text sections, got ${JSON.stringify(state.inkZones)}`);
   assert.ok(state.renderCount >= 1);
 
   const layers = await page.eval(`(() => {

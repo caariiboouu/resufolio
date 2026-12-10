@@ -116,6 +116,56 @@ canvas.xiv-knockout-layer {
   --cream-ink: #E7DECA;
 }
 
+/* Shared-field XIV press-run ink density zones (zero reflow — continuous smooth transitions):
+   - Heavy / over-inked sections: subtle letterpress spread/dot gain via continuous `--xiv-h`
+   - Light / starved sections: gentle impression lightening via `--xiv-l` + GPU tooth salting */
+.xiv-surface-ready .xiv-ink-heavy {
+  text-shadow:
+    0 0 calc(var(--xiv-h, 0) * 0.42px) rgb(22 21 19 / calc(var(--xiv-h, 0) * 44%)),
+    calc(var(--xiv-h, 0) * 0.20px) calc(var(--xiv-h, 0) * 0.12px) calc(var(--xiv-h, 0) * 0.28px) rgb(22 21 19 / calc(var(--xiv-h, 0) * 28%));
+}
+
+/* Display headings carry slightly richer letterpress pooling in heavy ink zones */
+.xiv-surface-ready h1 .xiv-ink-heavy,
+.xiv-surface-ready h2 .xiv-ink-heavy,
+.xiv-surface-ready .project h3 .xiv-ink-heavy {
+  text-shadow:
+    0 0 calc(var(--xiv-h, 0) * 0.68px) rgb(14 14 13 / calc(var(--xiv-h, 0) * 62%)),
+    calc(var(--xiv-h, 0) * 0.30px) calc(var(--xiv-h, 0) * 0.18px) calc(var(--xiv-h, 0) * 0.44px) rgb(14 14 13 / calc(var(--xiv-h, 0) * 40%)),
+    calc(var(--xiv-h, 0) * -0.18px) calc(var(--xiv-h, 0) * 0.12px) calc(var(--xiv-h, 0) * 0.32px) rgb(14 14 13 / calc(var(--xiv-h, 0) * 28%));
+}
+
+/* Preserve teal/accent hues inside em, a, eyebrows, and metadata */
+.xiv-surface-ready em .xiv-ink-heavy,
+.xiv-surface-ready a .xiv-ink-heavy,
+.xiv-surface-ready .eyebrow .xiv-ink-heavy,
+.xiv-surface-ready .project-meta .xiv-ink-heavy,
+.xiv-surface-ready .resume-title .subtitle .xiv-ink-heavy,
+.xiv-surface-ready .resume-panel h2 .xiv-ink-heavy,
+.xiv-surface-ready .resume-panel .job .place .xiv-ink-heavy {
+  text-shadow: 0 0 calc(var(--xiv-h, 0) * 0.46px) currentColor;
+}
+
+.xiv-surface-ready .xiv-ink-light {
+  opacity: calc(1 - var(--xiv-l, 0) * 0.22);
+}
+
+/* Inside dark blocks, heavy dark ink encroaches gently inward on knocked-out cream text,
+   while starved dark ink leaves reverse rag-paper copy crisp and slightly more open */
+.xiv-surface-ready .plate-dark .xiv-ink-heavy,
+.xiv-surface-ready .pillars-band .xiv-ink-heavy,
+.xiv-surface-ready .rd-card .xiv-ink-heavy {
+  opacity: calc(1 - var(--xiv-h, 0) * 0.14);
+  text-shadow: 0 0 calc(var(--xiv-h, 0) * 0.65px) rgb(18 18 17 / calc(var(--xiv-h, 0) * 68%));
+}
+
+.xiv-surface-ready .plate-dark .xiv-ink-light,
+.xiv-surface-ready .pillars-band .xiv-ink-light,
+.xiv-surface-ready .rd-card .xiv-ink-light {
+  opacity: 1;
+  text-shadow: 0 0 calc(var(--xiv-l, 0) * 0.34px) rgb(231 222 202 / calc(var(--xiv-l, 0) * 28%));
+}
+
 /* When Three.js procedural XIV paper & defects are active:
    - .press-sheet uses the Three.js-baked 1024×1024 seamless procedural Book Rag sheet
    - Light cards let the procedural rag paper shine cleanly through
@@ -202,6 +252,15 @@ canvas.xiv-knockout-layer {
   .xiv-surface-ready .section-heading,
   .xiv-surface-ready .resume-panel h2 {
     filter: none;
+  }
+
+  .xiv-surface-ready .xiv-ink-heavy,
+  .xiv-surface-ready .xiv-ink-heavy-2,
+  .xiv-surface-ready .xiv-ink-light,
+  .xiv-surface-ready .xiv-ink-light-2 {
+    color: inherit !important;
+    opacity: 1 !important;
+    text-shadow: none !important;
   }
 }
 
@@ -1658,6 +1717,15 @@ footer.site-footer::before {
 
   .resume-panel > .ink-bg {
     display: none;
+  }
+
+  .xiv-ink-heavy,
+  .xiv-ink-heavy-2,
+  .xiv-ink-light,
+  .xiv-ink-light-2 {
+    color: inherit !important;
+    opacity: 1 !important;
+    text-shadow: none !important;
   }
 
   .press-boot .ink-bg,
