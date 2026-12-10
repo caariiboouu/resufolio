@@ -130,7 +130,8 @@
       return mix(base, vec3(1.0, 0.9804, 0.9333), ra);
     }
 
-    vec3 evalCardFill(vec2 localCss, vec2 boxSize, float style, sampler2D paperDark) {
+    vec3 evalCardFill(vec2 localCss, vec2 boxSize, float style, sampler2D paperDark,
+                      vec2 docCss, float pageW, sampler2D paperLight) {
       if (style < 0.5) {
         float t = clamp(localCss.y / max(boxSize.y, 1.0), 0.0, 1.0);
         return mix(vec3(0.0902, 0.0902, 0.0863), vec3(0.102, 0.102, 0.098), t);
@@ -151,6 +152,11 @@
         vec3 base = gt <= 0.55 ? mix(c0, c1, gt / 0.55) : mix(c1, c2, (gt - 0.55) / 0.45);
         vec4 dk = texture2D(paperDark, padUv);
         return mix(base, dk.rgb, dk.a);
+      }
+      if (uPaperTile > 512.0) {
+        // Exact match to CSS .xiv-surface-ready light card wash rgba(248, 243, 232, 0.44) over procedural rag paper
+        vec3 rag = sampleBodyPaper(docCss, pageW, paperLight);
+        return mix(rag, vec3(0.9725, 0.9529, 0.9098), 0.44);
       }
       return vec3(0.949, 0.9255, 0.8784);
     }
@@ -307,7 +313,7 @@
       if (veilAlpha <= 0.002) { gl_FragColor = vec4(0.0); return; }
 
       vec3 cover = uParams.w > 0.5
-        ? evalCardFill(docCss - uParentBox.xy, uParentBox.zw, uParams.z, uPaperDark)
+        ? evalCardFill(docCss - uParentBox.xy, uParentBox.zw, uParams.z, uPaperDark, docCss, uPageW, uPaperLight)
         : sampleBodyPaper(docCss, uPageW, uPaperLight);
 
       gl_FragColor = vec4(cover * veilAlpha, veilAlpha);
@@ -398,7 +404,7 @@
       vec2 stageCss = vec2(gl_FragCoord.x / uDpr, uView.y - gl_FragCoord.y / uDpr);
       vec2 docCss = vec2(stageCss.x, stageCss.y + uStageTop);
       vec3 cover = uParams.w > 0.5
-        ? evalCardFill(docCss - uParentBox.xy, uParentBox.zw, uParentStyle, uPaperDark)
+        ? evalCardFill(docCss - uParentBox.xy, uParentBox.zw, uParentStyle, uPaperDark, docCss, uPageW, uPaperLight)
         : sampleBodyPaper(docCss, uPageW, uPaperLight);
 
       gl_FragColor = vec4(cover * veilAlpha, veilAlpha);
@@ -584,7 +590,7 @@
       if (veilAlpha <= 0.002) { gl_FragColor = vec4(0.0); return; }
 
       vec3 cover = uParams.w > 0.5
-        ? evalCardFill(docCss - uParentBox.xy, uParentBox.zw, uParams.z, uPaperDark)
+        ? evalCardFill(docCss - uParentBox.xy, uParentBox.zw, uParams.z, uPaperDark, docCss, uPageW, uPaperLight)
         : sampleBodyPaper(docCss, uPageW, uPaperLight);
 
       gl_FragColor = vec4(cover * veilAlpha, veilAlpha);
@@ -669,7 +675,7 @@
       vec2 stageCss = vec2(gl_FragCoord.x / uDpr, uView.y - gl_FragCoord.y / uDpr);
       vec2 docCss = vec2(stageCss.x, stageCss.y + uStageTop);
       vec3 cover = uParams.w > 0.5
-        ? evalCardFill(docCss - uParentBox.xy, uParentBox.zw, uParentStyle, uPaperDark)
+        ? evalCardFill(docCss - uParentBox.xy, uParentBox.zw, uParentStyle, uPaperDark, docCss, uPageW, uPaperLight)
         : sampleBodyPaper(docCss, uPageW, uPaperLight);
 
       gl_FragColor = vec4(cover * veilAlpha, veilAlpha);
@@ -1024,6 +1030,7 @@
       return;
     }
     stage.paperLightTex = tex;
+    stage.paperDarkTex = makeFallbackTex(gl, [0, 0, 0, 0]);
     stage.paperTileCss = tileCss || 1024.0;
     stage.hasProceduralPaper = true;
     stage.glDirty = true;
@@ -1042,7 +1049,7 @@
       const lt = getImageTexture(paperImgs.light, true);
       if (lt) stage.paperLightTex = lt;
     }
-    if (paperImgs.dark) {
+    if (paperImgs.dark && !stage.hasProceduralPaper) {
       const dk = getImageTexture(paperImgs.dark, true);
       if (dk) stage.paperDarkTex = dk;
     }
@@ -1642,10 +1649,23 @@
       loadPaperImg("/textures/paper-light.webp").then((im) => { paperImgs.light = im; }),
       loadPaperImg("/textures/paper-dark.webp").then((im) => { paperImgs.dark = im; }),
     ]);
+    // Wait briefly for Three.js XIV procedural paper tile so Frame 1 never flashes untextured/legacy stock
+    const xivPaper =
+      window.__xivPaperTile && window.__xivPaperTile.canvas
+        ? Promise.resolve()
+        : new Promise((resolve) => {
+            const done = () => {
+              clearTimeout(t);
+              window.removeEventListener("xiv-paper-ready", done);
+              resolve();
+            };
+            const t = setTimeout(done, 500);
+            window.addEventListener("xiv-paper-ready", done, { once: true });
+          });
     const cap = new Promise((resolve) =>
       setTimeout(() => { timedOut = true; resolve(); }, capMs)
     );
-    return Promise.race([Promise.all([fonts, papers, ...plates]), cap]).then(() => ({
+    return Promise.race([Promise.all([fonts, papers, xivPaper, ...plates]), cap]).then(() => ({
       fontsLoaded: !document.fonts || document.fonts.status === "loaded",
       platesDecoded,
       platesTotal: imgs.length,

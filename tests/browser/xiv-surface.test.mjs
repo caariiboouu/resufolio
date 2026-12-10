@@ -51,7 +51,7 @@ test("Homepage mounts Three.js WebGL2 procedural paper and dark print-defect ove
   assert.equal(layers.paperBaked, true);
   assert.equal(layers.sheetHasPaperUrl, true);
   assert.equal(layers.defectBlend, "lighten");
-  assert.equal(layers.defectZ, "25");
+  assert.equal(layers.defectZ, "32");
   assert.deepEqual(page.exceptions, []);
   await page.close();
 });

@@ -680,6 +680,7 @@ function initXivSurface() {
       if (typeof window.__pressSetPaperLight === "function") {
         window.__pressSetPaperLight(tileCanvas, TILE_CSS);
       }
+      window.dispatchEvent(new CustomEvent("xiv-paper-ready"));
     }, "image/png");
 
     bakeMs = performance.now() - t0;
