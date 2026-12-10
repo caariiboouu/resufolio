@@ -93,3 +93,37 @@ test("Scrolling steps XIV surface buffer cleanly without errors", async () => {
   assert.deepEqual(page.exceptions, []);
   await page.close();
 });
+
+test("Knockout multiply layer never paints over press-boot or pending/un-inked dark blocks", async () => {
+  const page = await openWithXiv("/");
+  // Simulate press-boot state and verify knockoutCount drops to 0 (no dark flash on load)
+  const bootCount = await page.eval(`(() => {
+    document.documentElement.classList.add("press-boot");
+    __xivSurface.refresh();
+    const n = __xivSurface.getState().knockoutCount;
+    document.documentElement.classList.remove("press-boot");
+    __xivSurface.refresh();
+    return n;
+  })()`);
+  assert.equal(bootCount, 0, "knockout multiply must paint 0 rects during press-boot");
+
+  // Simulate newly swapped dark block with null data-ink-bg (before press.js marks pending)
+  const uninkedCount = await page.eval(`(() => {
+    const bgs = Array.from(document.querySelectorAll("main .ink-bg"));
+    const prev = bgs.map((el) => el.getAttribute("data-ink-bg"));
+    bgs.forEach((el) => el.removeAttribute("data-ink-bg"));
+    const btns = Array.from(document.querySelectorAll("main .btn-ink")).map((b) => b.closest(".ink-text, .ink-reveal")).filter(Boolean);
+    const prevBtn = btns.map((el) => el.getAttribute("data-ink-text"));
+    btns.forEach((el) => el.setAttribute("data-ink-text", "pending"));
+    __xivSurface.refresh();
+    const n = __xivSurface.getState().knockoutCount;
+    bgs.forEach((el, i) => prev[i] != null && el.setAttribute("data-ink-bg", prev[i]));
+    btns.forEach((el, i) => prevBtn[i] != null && el.setAttribute("data-ink-text", prevBtn[i]));
+    __xivSurface.refresh();
+    return n;
+  })()`);
+  // Only the already-inked persistent header should remain in knockoutRects (<= 1), zero <main> blocks
+  assert.ok(uninkedCount <= 1, `expected <= 1 knockout rect when <main> is un-inked, got ${uninkedCount}`);
+  assert.deepEqual(page.exceptions, []);
+  await page.close();
+});

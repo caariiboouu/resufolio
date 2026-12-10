@@ -198,9 +198,9 @@ void main() {
   float specks = f0.a;
 
   vec3 base = vec3(0.9059, 0.8706, 0.7922);
-  float tone = (formation - 0.47) * 0.036 + fibers * 0.016 + toothShade * 0.068;
+  float tone = (formation - 0.47) * 0.018 + fibers * 0.008 + toothShade * 0.034;
   vec3 rgb = base * (1.0 + tone);
-  rgb = mix(rgb, vec3(0.35, 0.30, 0.24), clamp(specks * 0.30, 0.0, 0.42));
+  rgb = mix(rgb, vec3(0.35, 0.30, 0.24), clamp(specks * 0.15, 0.0, 0.21));
   fragColor = vec4(clamp(rgb, 0.0, 1.0), 1.0);
 }
 `;
@@ -232,21 +232,21 @@ void main() {
   float toothShade = (tooth - tx) * 0.72 + (tooth - ty) * 0.72;
   float specks = f0.a;
 
-  // Aligned rag paper modulation (normalized around ~0.96 with warm paper hue shift)
-  float paperTone = 0.965
-    + (formation - 0.47) * 0.14
-    + fibers * 0.085
-    + toothShade * 0.22;
+  // Aligned rag paper modulation (50% softer grain matching the open rag sheet)
+  float paperTone = 0.982
+    + (formation - 0.47) * 0.07
+    + fibers * 0.042
+    + toothShade * 0.11;
 
   // Subtle reverse-print dark-ink encroachment (tiny ink-spread specks & roller grain
   // creeping gently into knocked-out cream letters & light lines on dark ink)
   float inkMicro = periodicValueNoise(fUv, ivec2(512), uSeed + 907u);
   float inkPeak = smoothstep(0.76, 0.96, tooth * 0.55 + inkMicro * 0.45);
   float letterPocket = periodicValueNoise(fUv, ivec2(72), uSeed + 929u);
-  float encroached = clamp(inkPeak * 0.24 + smoothstep(0.74, 0.98, letterPocket) * 0.10, 0.0, 0.34);
+  float encroached = clamp(inkPeak * 0.20 + smoothstep(0.74, 0.98, letterPocket) * 0.08, 0.0, 0.28);
 
   // Shive specks show crisply inside knocked-out cream copy just as on the open rag page
-  float mult = clamp(paperTone - encroached - specks * 0.42, 0.48, 1.0);
+  float mult = clamp(paperTone - encroached - specks * 0.21, 0.55, 1.0);
   // Slight warm sepia bias on darker tooth/specks so paper reads unmistakably warm rag
   vec3 tint = mix(vec3(0.95, 0.91, 0.84), vec3(1.0, 0.992, 0.975), clamp((mult - 0.55) / 0.45, 0.0, 1.0));
   fragColor = vec4(clamp(tint * mult, 0.0, 1.0), 1.0);
@@ -687,6 +687,24 @@ function initXivSurface() {
     }
   }
 
+  function isDarkElementVisible(el) {
+    // Never paint multiply knockout while press-boot hides elements on initial load
+    if (docEl.classList.contains("press-boot")) return false;
+    const pressActive = docEl.classList.contains("press-ready");
+    if (el.classList.contains("ink-bg")) {
+      const st = el.getAttribute("data-ink-bg");
+      // When press.js is active, ignore null / pending so blank rag paper never flashes dark
+      if (pressActive && st !== "bleeding" && st !== "evaporating" && st !== "done") return false;
+    } else {
+      const inkWrap = el.closest(".ink-text, .ink-reveal");
+      if (pressActive && inkWrap) {
+        const st = inkWrap.getAttribute("data-ink-text");
+        if (st !== "bleeding" && st !== "evaporating" && st !== "done") return false;
+      }
+    }
+    return parseFloat(getComputedStyle(el).opacity) > 0.05;
+  }
+
   function collectRects() {
     const sy = window.scrollY || 0;
     const sx = window.scrollX || 0;
@@ -717,9 +735,8 @@ function initXivSurface() {
       defectUniforms.uDarkRadii.value[dCount] = rad;
       dCount++;
 
-      // Only apply paper-knockout multiply once the dark block is not pending (prevents veil mismatch)
-      const inkState = el.getAttribute("data-ink-bg");
-      if (inkState !== "pending") {
+      // Only apply paper-knockout multiply once this dark block/button is actually visible/bleeding/done
+      if (isDarkElementVisible(el)) {
         knockoutRects.push({ x: r.left + sx, y: r.top + sy, w: r.width, h: r.height, r: rad });
       }
     }
@@ -886,33 +903,44 @@ function initXivSurface() {
     document.fonts.ready.then(() => scheduleRender(true)).catch(() => {});
   }
 
-  // Observe data-ink-bg transitions on dark blocks so paper-knockout activates cleanly
-  // without touching requestAnimationFrame (keeps press.js animation scheduling isolated).
-  if (typeof MutationObserver === "function") {
-    let koQueued = false;
-    const mo = new MutationObserver((mutations) => {
-      for (let i = 0; i < mutations.length; i++) {
-        if (mutations[i].attributeName === "data-ink-bg") {
-          if (!koQueued) {
-            koQueued = true;
-            queueMicrotask(() => {
-              koQueued = false;
-              collectRects();
-              renderKnockoutLayer();
-            });
-          }
-          return;
-        }
-      }
-    });
-    mo.observe(document.body, {
-      subtree: true,
-      attributes: true,
-      attributeFilter: ["data-ink-bg"],
+  // Observe data-ink-bg, data-ink-text, and html.press-boot transitions so paper-knockout
+  // activates strictly when dark blocks/buttons are actually visible (never flashing on blank paper)
+  // and without touching requestAnimationFrame (keeps press.js scheduling isolated).
+  let koQueued = false;
+  function queueKnockoutSync() {
+    if (koQueued) return;
+    koQueued = true;
+    queueMicrotask(() => {
+      koQueued = false;
+      collectRects();
+      renderKnockoutLayer();
     });
   }
 
+  if (typeof MutationObserver === "function") {
+    const bodyMo = new MutationObserver(() => queueKnockoutSync());
+    bodyMo.observe(document.body, {
+      subtree: true,
+      attributes: true,
+      attributeFilter: ["data-ink-bg", "data-ink-text"],
+    });
+    const htmlMo = new MutationObserver(() => queueKnockoutSync());
+    htmlMo.observe(docEl, {
+      attributes: true,
+      attributeFilter: ["class"],
+    });
+  }
+
+  document.body.addEventListener("htmx:beforeSwap", () => {
+    // Clear outgoing page's dark-block knockout rects before DOM swap so nothing flashes
+    knockoutRects = [];
+    renderKnockoutLayer();
+  });
+
   document.body.addEventListener("htmx:afterSwap", () => {
+    // Immediately re-sync knockout rects (header stays lit, new pending <main> blocks stay clear)
+    collectRects();
+    renderKnockoutLayer();
     stageTop = -99999;
     scheduleRender(true);
     setTimeout(() => scheduleRender(true), 180);
