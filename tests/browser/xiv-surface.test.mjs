@@ -15,7 +15,7 @@ after(async () => {
 
 async function openWithXiv(path) {
   const page = await browser.open(path);
-  await page.waitFor("window.__xivSurface && __xivSurface.getState().ready", 10000);
+  await page.waitFor("window.__xivSurface && __xivSurface.getState().paperBaked", 10000);
   await page.waitFor("window.__pressDebug && __pressDebug.ready", 8000);
   await sleep(120);
   return page;
@@ -49,23 +49,37 @@ test("Homepage mounts Three.js WebGL2 procedural paper and dark print-defect ove
   await page.close();
 });
 
-test("Projects and Resume pages mount XIV surface with media exclusions and distinct seeds", async () => {
-  const pHome = await openWithXiv("/");
-  const homeSeed = await pHome.eval("__xivSurface.getState().seed");
-  await pHome.close();
+test("Projects and Resume pages preserve the same paper sheet across navigation without re-baking", async () => {
+  const page = await openWithXiv("/");
+  const before = await page.eval(`({
+    seed: __xivSurface.getState().seed,
+    bakeCount: __xivSurface.getState().bakeCount,
+    paperUrl: document.querySelector(".press-sheet").style.getPropertyValue("--xiv-paper-url"),
+  })`);
+  assert.equal(before.bakeCount, 1);
+  assert.ok(before.paperUrl.length > 0);
 
-  const pProj = await openWithXiv("/projects/");
-  const projState = await pProj.eval("__xivSurface.getState()");
-  assert.equal(projState.ready, true);
-  assert.notEqual(projState.seed, homeSeed, "projects page should have its own press-run seed");
-  assert.ok(projState.exclCount >= 3, `expected videos/stills excluded on projects, got ${projState.exclCount}`);
-  assert.deepEqual(pProj.exceptions, []);
-  await pProj.close();
+  // Navigate via HTMX nav link to /projects/ and verify zero re-bake & identical paper URL
+  await page.eval(`document.querySelector('header nav a[href="/projects/"]').click()`);
+  await page.waitFor(`location.pathname.startsWith("/projects")`, 8000);
+  await sleep(300);
+  const after = await page.eval(`({
+    seed: __xivSurface.getState().seed,
+    bakeCount: __xivSurface.getState().bakeCount,
+    exclCount: __xivSurface.getState().exclCount,
+    paperUrl: document.querySelector(".press-sheet").style.getPropertyValue("--xiv-paper-url"),
+  })`);
+  assert.equal(after.seed, before.seed, "same paper seed across HTMX navigation");
+  assert.equal(after.bakeCount, 1, "paper atlas must not re-bake on navigation");
+  assert.equal(after.paperUrl, before.paperUrl, "paper blob URL must stay identical (zero blink)");
+  assert.ok(after.exclCount >= 3, `expected videos/stills excluded on projects, got ${after.exclCount}`);
+  assert.deepEqual(page.exceptions, []);
+  await page.close();
 
   const pRes = await openWithXiv("/resume/");
   const resState = await pRes.eval("__xivSurface.getState()");
   assert.equal(resState.ready, true);
-  assert.notEqual(resState.seed, homeSeed);
+  assert.equal(resState.seed, before.seed, "resume page shares same consistent paper seed");
   assert.deepEqual(pRes.exceptions, []);
   await pRes.close();
 });

@@ -544,6 +544,7 @@ function initXivSurface() {
   let stageH = 0;
   let stageDpr = 1;
   let renderCount = 0;
+  let bakeCount = 0;
   let lastRenderMs = 0;
   let bakeMs = 0;
   let paperBlobUrl = null;
@@ -595,12 +596,14 @@ function initXivSurface() {
     }, "image/png");
 
     bakeMs = performance.now() - t0;
+    bakeCount++;
   }
 
+  const SITE_SHEET_ID = "site/cuthriell/book-rag";
+
   function applyPageSeed(rebake = true) {
-    const path = location.pathname.replace(/\/index\.html$/, "/") || "/";
-    const run = buildPressRun(`site${path}`, "page");
-    const seedChanged = !currentRun || currentRun.seed !== run.seed;
+    if (currentRun) return;
+    const run = buildPressRun(SITE_SHEET_ID, "page");
     currentRun = run;
 
     defectUniforms.uSeed.value = run.seed >>> 0;
@@ -611,7 +614,7 @@ function initXivSurface() {
     defectUniforms.uGhostAmp.value = run.ghostAmp;
     defectUniforms.uWoodGrainAngle.value = run.woodGrainAngle;
 
-    if (rebake && seedChanged) {
+    if (rebake) {
       bakePaperAtlas(run.seed);
     }
   }
@@ -753,7 +756,8 @@ function initXivSurface() {
   }
 
   document.body.addEventListener("htmx:afterSwap", () => {
-    applyPageSeed(true);
+    // Preserve the exact same paper sheet across navigation (zero blink / zero re-bake);
+    // only refresh dark-block & media exclusion rects for the new <main> content.
     stageTop = -99999;
     scheduleRender(true);
     setTimeout(() => scheduleRender(true), 180);
@@ -788,6 +792,7 @@ function initXivSurface() {
       darkCount: defectUniforms.uDarkCount.value,
       exclCount: defectUniforms.uExclCount.value,
       renderCount,
+      bakeCount,
       bakeMs,
       lastRenderMs,
     }),
