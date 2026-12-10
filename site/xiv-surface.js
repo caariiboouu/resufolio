@@ -1,25 +1,26 @@
 /* ==========================================================================
    xiv-surface.js — Site-Wide Three.js WebGL2 / GLSL3 XIV Paper & Print Defects
-   Architecture (fast, crisp, zero-jank at 120 Hz):
+   Architecture (fast, crisp, zero-jank at 120 Hz, single preserved sheet):
      1. Boot pass (once): Three.js WebGL2 (GLSL3) procedurally bakes a seamless
         1024×1024 CSS-px (~27 cm × 27 cm) XIV Book Rag Field Atlas (PCG2D
         4-octave stretched formation, 3×3 bent 20 µm cotton fibers, 40 µm
-        tooth, and 6 mm shive specks) plus the matching Book Rag paper sheet.
-     2. Light elements (.press-sheet, light cards, resume dossier) use that
-        exact Three.js-generated 1024×1024 procedural rag paper (0 ms scroll
-        cost) and hand the same canvas to press.js so scroll veils match to
-        0 RGB difference.
-     3. Dark elements (dark copy, dark divs, rules, borders, buttons, woodcut
-        lines) get clearly visible, shared-field XIV print defects via a
-        direct Three.js WebGL2 document-anchored canvas (`mix-blend-mode:
-        lighten`) sampling the exact same pre-baked field atlas:
-          • Uncoated rag tooth salting (warm paper flecks inside dark ink)
-          • Cotton rag fiber breakthrough aligned 1:1 with the paper
-          • Letter-scale low-sort / uneven-impression pockets + roller ghosting
-          • Visible 1–2.5 px micro-nicks & broken-rule flecks
-          • Dark-div warped woodblock grain & ragged relief perimeter nibble
-        Plus a subtle, static SVG ink-contour irregularity filter on large
-        display headings and dark rules for genuine letterpress edge variation.
+        tooth, and 6 mm shive specks), plus:
+          • paperTile: Book Rag paper sheet for .press-sheet & press.js veils
+          • knockoutTile: Normalized rag-paper fiber/formation/speck/tooth
+            modulation + subtle dark-ink encroachment flecks so white/cream
+            copy & reverse woodcuts on dark divs literally show the exact
+            aligned rag paper through the absence of ink!
+     2. Dark elements (dark copy, dark divs, outlines, hairlines, rules, card
+        borders, buttons, woodcut strokes) get shared-field XIV print defects
+        via `canvas.xiv-defect-gl` (`z-index: 25`, `mix-blend-mode: lighten`).
+        Outside dark blocks, crisp tooth-valley breaks, fiber lifts, and
+        micro-nicks reach `1.0 * paper`—a 100% no-op on rag paper itself
+        (`max(paper, paper) = paper`) while visibly breaking & salting even
+        light `--rule` / `--rule-strong` borders and `.btn-outline` frames.
+     3. Reverse-printed light/cream copy & light outlines on dark divs sit
+        under `canvas.xiv-knockout-layer` (`z-index: 26`, `mix-blend-mode:
+        multiply`) clipped to visible dark blocks, multiplying the exact
+        aligned rag-paper modulation directly onto the knocked-out cream text.
    ========================================================================== */
 
 import * as THREE from "/vendor/three-0.175.0/three.module.min.js";
@@ -29,7 +30,7 @@ const TILE_CSS = 1024;
 const STAGE_BLEED_Y = 512;
 const STAGE_STEP_Y = 128;
 const MAX_RECTS = 24;
-const UM_PER_CSS_PX = 25400 / 96; // 264.583 µm / CSS px
+const SITE_SHEET_ID = "site/cuthriell/book-rag";
 
 const FULLSCREEN_VERT = /* glsl */ `
 out vec2 vUv;
@@ -94,10 +95,6 @@ float segDist(vec2 p, vec2 a, vec2 b) {
 `;
 
 // Pass 0A (once on boot): Bake seamless 1024×1024 XIV Book Rag Field Atlas
-//   R = formation [0..1]
-//   G = normalized fiber strength [-1..1] mapped to [0..1] (full dynamic range!)
-//   B = composite tooth height [0..1]
-//   A = irregular shive specks [0..1]
 const BAKE_FIELDS_FRAG = /* glsl */ `
 in vec2 vUv;
 out vec4 fragColor;
@@ -108,19 +105,16 @@ ${HASH_GLSL}
 
 void main() {
   vec2 uv = vec2(vUv.x, 1.0 - vUv.y);
-  const float tileUm = 1024.0 * 264.583333; // 270,933 µm (27.1 cm)
+  const float tileUm = 1024.0 * 264.583333;
   const float pixelUm = 264.583333;
   vec2 um = uv * tileUm;
 
-  // 1. Seamless 4-octave stretched formation (~6 mm base wavelength, 1.1x vertical MD)
   float formation =
     0.500 * periodicValueNoise(uv, ivec2(45, 41), uSeed + 0u) +
     0.250 * periodicValueNoise(uv, ivec2(90, 82), uSeed + 1u) +
     0.125 * periodicValueNoise(uv, ivec2(180, 164), uSeed + 2u) +
     0.0625 * periodicValueNoise(uv, ivec2(360, 328), uSeed + 3u);
 
-  // 2. Seamless 3x3 hashed bent cotton fibers (~1.5 mm cells: 180 cells across 271 mm)
-  // Store full unattenuated fiber shape in G so both paper and ink-breakthrough get rich precision
   const int fibN = 180;
   const float cellUm = tileUm / float(fibN);
   ivec2 baseF = ivec2(floor(um / cellUm));
@@ -148,7 +142,6 @@ void main() {
   }
   fibersRaw = clamp(fibersRaw, -1.0, 1.0);
 
-  // 3. Seamless shive specks (~6 mm cells: 45 cells across 271 mm, ~0.6/cm²)
   const int spN = 45;
   const float spCellUm = tileUm / float(spN);
   ivec2 baseS = ivec2(floor(um / spCellUm));
@@ -172,7 +165,6 @@ void main() {
     }
   }
 
-  // 4. Seamless multi-scale paper tooth (wide contrast for crisp micro-grain & ink salting)
   float tCoarse = periodicValueNoise(uv, ivec2(256), uSeed + 201u);
   float tMid = periodicValueNoise(uv, ivec2(512), uSeed + 211u);
   float tFine = periodicValueNoise(uv, ivec2(1024), uSeed + 223u);
@@ -187,7 +179,7 @@ void main() {
 }
 `;
 
-// Pass 0B (once on boot): Render seamless 1024×1024 XIV Book Rag Paper Tile from fieldsRT
+// Pass 0B (once on boot): Render seamless 1024×1024 XIV Book Rag Paper Tile
 const BAKE_PAPER_FRAG = /* glsl */ `
 in vec2 vUv;
 out vec4 fragColor;
@@ -201,11 +193,10 @@ void main() {
   float ty = texture(uFields, fUv + vec2(0.0, 1.0 / 1024.0)).b;
 
   float formation = f0.r;
-  float fibers = (f0.g - 0.5) * 2.0; // [-1..1]
+  float fibers = (f0.g - 0.5) * 2.0;
   float toothShade = (f0.b - tx) * 0.72 + (f0.b - ty) * 0.72;
   float specks = f0.a;
 
-  // Base warm rag paper (#E7DECA) — top-left radial glow applied in CSS & press.js sampleBodyPaper
   vec3 base = vec3(0.9059, 0.8706, 0.7922);
   float tone = (formation - 0.47) * 0.036 + fibers * 0.016 + toothShade * 0.068;
   vec3 rgb = base * (1.0 + tone);
@@ -214,11 +205,63 @@ void main() {
 }
 `;
 
+// Pass 0C (once on boot): Render seamless 1024×1024 Paper-Knockout Multiply Tile
+// Multiplied over visible dark divs (`mix-blend-mode: multiply`):
+//   • Turns white/cream copy, reverse rules, and light woodcuts on dark divs into
+//     the exact aligned Book Rag paper showing through the absence of ink (cotton
+//     fibers, formation flocs, tooth grain, shive specks + subtle dark-ink bleed specks!)
+//   • Virtually invisible on the charcoal div background itself (`0.10 * 0.90 = 0.09`)
+const BAKE_KNOCKOUT_FRAG = /* glsl */ `
+in vec2 vUv;
+out vec4 fragColor;
+
+uniform sampler2D uFields;
+uniform uint uSeed;
+
+${HASH_GLSL}
+
+void main() {
+  vec2 fUv = vec2(vUv.x, 1.0 - vUv.y);
+  vec4 f0 = texture(uFields, fUv);
+  float tx = texture(uFields, fUv + vec2(1.0 / 1024.0, 0.0)).b;
+  float ty = texture(uFields, fUv + vec2(0.0, 1.0 / 1024.0)).b;
+
+  float formation = f0.r;
+  float fibers = (f0.g - 0.5) * 2.0;
+  float tooth = f0.b;
+  float toothShade = (tooth - tx) * 0.72 + (tooth - ty) * 0.72;
+  float specks = f0.a;
+
+  // Aligned rag paper modulation (normalized around ~0.96 with warm paper hue shift)
+  float paperTone = 0.965
+    + (formation - 0.47) * 0.14
+    + fibers * 0.085
+    + toothShade * 0.22;
+
+  // Subtle reverse-print dark-ink encroachment (tiny ink-spread specks & roller grain
+  // creeping gently into knocked-out cream letters & light lines on dark ink)
+  float inkMicro = periodicValueNoise(fUv, ivec2(512), uSeed + 907u);
+  float inkPeak = smoothstep(0.76, 0.96, tooth * 0.55 + inkMicro * 0.45);
+  float letterPocket = periodicValueNoise(fUv, ivec2(72), uSeed + 929u);
+  float encroached = clamp(inkPeak * 0.24 + smoothstep(0.74, 0.98, letterPocket) * 0.10, 0.0, 0.34);
+
+  // Shive specks show crisply inside knocked-out cream copy just as on the open rag page
+  float mult = clamp(paperTone - encroached - specks * 0.42, 0.48, 1.0);
+  // Slight warm sepia bias on darker tooth/specks so paper reads unmistakably warm rag
+  vec3 tint = mix(vec3(0.95, 0.91, 0.84), vec3(1.0, 0.992, 0.975), clamp((mult - 0.55) / 0.45, 0.0, 1.0));
+  fragColor = vec4(clamp(tint * mult, 0.0, 1.0), 1.0);
+}
+`;
+
 // Pass 1 (fast scroll-stepped): Shared-field XIV Print Defects for ALL dark elements
-// Calibrated strictly ABOVE dark ink luminance (#191918 ≈ 0.10, #38352F ≈ 0.22)
-// and strictly BELOW light rag paper (#E7DECA ≈ 0.88) & cream ink (#EDE5D4 ≈ 0.91)
-// so `mix-blend-mode: lighten` leaves ALL light elements 100% untouched while giving
-// EVERY dark letter, dark div, hairline rule, border, and woodcut unmistakable print defects.
+// Outside dark blocks (`inDarkBlock == 0`):
+//   Crisp tooth-valley salt breaks, fiber lifts, and micro-nicks reach `1.0 * paper`—
+//   a 100% no-op on rag paper itself (`max(paper, paper) = paper`), while cleanly
+//   salting & breaking dark copy, dark rules, AND light `--rule` / `--rule-strong`
+//   outlines, card borders, `.btn-outline`, and `.tag-list li`!
+// Inside dark blocks (`inDarkBlock > 0`):
+//   Refined warped woodblock grain, formation mottle, roller ghosting, subtle tooth
+//   salting (capped safely below cream text), and a tight 1.8 px ragged perimeter nibble.
 const DEFECT_FRAG = /* glsl */ `
 in vec2 vUv;
 out vec4 fragColor;
@@ -232,7 +275,6 @@ uniform float uPageH;
 uniform uint uSeed;
 uniform float uIncreaseContrast;
 
-// Per-sheet PressRun fields (XIV §8)
 uniform vec2 uInkGradDir;
 uniform float uInkGradAmp;
 uniform float uGhostPeriodUm;
@@ -240,12 +282,10 @@ uniform float uGhostPhase;
 uniform float uGhostAmp;
 uniform float uWoodGrainAngle;
 
-// Dark block rects (x, y, w, h) in doc CSS px + corner radii
 uniform int uDarkCount;
 uniform vec4 uDarkRects[${MAX_RECTS}];
 uniform float uDarkRadii[${MAX_RECTS}];
 
-// Exclusion rects (videos, photos, avatar) kept 100% untouched
 uniform int uExclCount;
 uniform vec4 uExclRects[${MAX_RECTS}];
 
@@ -256,7 +296,6 @@ float sdRoundBox(vec2 p, vec2 b, float r) {
   return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - r;
 }
 
-// Irregular paper-fleck nick in CSS pixel cells (visible 0.9–2.6 CSS px chips!)
 float pixelNick(vec2 docCss, float cellPx, float prob, uint seed, float rMinPx, float rMaxPx) {
   ivec2 cell = ivec2(floor(docCss / cellPx));
   if (pressRand(cell, seed + 101u) > prob) return 0.0;
@@ -276,7 +315,6 @@ float pixelNick(vec2 docCss, float cellPx, float prob, uint seed, float rMinPx, 
 void main() {
   vec2 docCss = uStageOrigin + vec2(vUv.x * uStageSize.x, (1.0 - vUv.y) * uStageSize.y);
 
-  // Clean knockout over photos, videos, and avatar (lighten + black = no-op)
   for (int i = 0; i < ${MAX_RECTS}; i++) {
     if (i >= uExclCount) break;
     vec4 r = uExclRects[i];
@@ -292,13 +330,12 @@ void main() {
     return;
   }
 
-  // Sample the EXACT pre-baked XIV fields & rag paper color at this document position
   vec2 tileUv = fract(docCss / 1024.0);
   vec2 glTileUv = vec2(tileUv.x, 1.0 - tileUv.y);
   vec4 f = texture(uFields, glTileUv);
   float formation = f.r;
-  float fibers = (f.g - 0.5) * 2.0; // [-1..1] full dynamic range!
-  float tooth = f.b;                // [0..1] multi-scale uncoated rag tooth
+  float fibers = (f.g - 0.5) * 2.0;
+  float tooth = f.b;
 
   vec3 paper = texture(uPaperTile, glTileUv).rgb;
   vec2 rg = vec2((docCss.x - 0.14 * uPageW) / 1100.0, docCss.y / 760.0);
@@ -307,44 +344,43 @@ void main() {
 
   vec2 um = docCss * 264.583333;
 
-  // Non-repeating PressRun fields (XIV §8): inking drift + roller ghosting + letter-scale pockets
   vec2 normDoc = vec2(docCss.x / max(uPageW, 1.0), docCss.y / max(uPageH, 1.0)) - 0.5;
   float runGrad = dot(normDoc, uInkGradDir) * uInkGradAmp * 2.6;
   float ghostBand = sin((um.y / max(uGhostPeriodUm, 20000.0)) * 6.2831853 + uGhostPhase) * uGhostAmp * 2.2;
 
-  // Letter-scale (~14 px) low-sort / uneven-impression pockets so adjacent letters & strokes vary!
   float sortPocket = pressValueNoise(docCss / 13.0, uSeed + 711u);
-  float lowSort = smoothstep(0.68, 0.96, sortPocket); // ~12% of glyph regions print visibly lighter!
-  float inkStarve = clamp(max(0.0, -runGrad - ghostBand) * 1.4 + lowSort * 0.24, 0.0, 0.34);
+  float lowSort = smoothstep(0.74, 0.98, sortPocket);
+  float inkStarve = clamp(max(0.0, -runGrad - ghostBand) * 1.15 + lowSort * 0.18, 0.0, 0.24);
 
-  // 1. Paper Tooth Salting (dark ink skips uncoated rag valleys → crisp warm salt flecks!)
-  // Sharp fine-grain + shared paper tooth valleys
+  // 1. Paper Tooth Salting — deep valleys reach ~0.92 * paper so light hairline outlines
+  //    (--rule ≈ 0.76, --rule-strong ≈ 0.65) visibly break & salt while body copy stays crisp!
   float microGrain = pressValueNoise(docCss / 1.8, uSeed + 313u);
-  float valleyRaw = (1.0 - tooth) * 0.58 + (1.0 - microGrain) * 0.42 + inkStarve * 0.32;
-  // Sparse crisp salt specks hitting 0.36..0.78 * paper (clearly visible on #191918 & #38352F!)
-  float saltCore = smoothstep(0.64, 0.86, valleyRaw);
-  float saltPin = smoothstep(0.75, 0.92, valleyRaw);
+  float valleyRaw = (1.0 - tooth) * 0.56 + (1.0 - microGrain) * 0.44 + inkStarve * 0.24;
+  float saltCore = smoothstep(0.68, 0.88, valleyRaw);
+  float saltPin = smoothstep(0.79, 0.94, valleyRaw);
+  float hairlineBreak = smoothstep(0.87, 0.97, valleyRaw);
 
-  // 2. Rag Fiber Breakthrough (cotton strands aligned 1:1 with the paper underneath!)
-  float fiberMask = smoothstep(0.46, 0.92, abs(fibers));
-  float fiberLift = fiberMask * 0.36;
+  // 2. Rag Fiber Breakthrough — cotton strands align with paper without chewing body text
+  float fiberMask = smoothstep(0.50, 0.94, abs(fibers));
+  float fiberCrest = smoothstep(0.84, 0.99, abs(fibers));
+  float fiberLift = max(fiberMask * 0.28, fiberCrest * 0.62);
 
-  // 3. Formation Mottle (soft cloudy ink-density variation across dark ink)
-  float mottleLift = smoothstep(0.32, 0.62, 0.85 - formation) * 0.16 + inkStarve * 0.62;
+  // 3. Formation Mottle & Press-Run Starvation
+  float mottleLift = smoothstep(0.34, 0.64, 0.85 - formation) * 0.12 + inkStarve * 0.48;
 
-  // 4. Visible Micro-Nicks & Broken-Rule Flecks (1.0–2.4 px paper chips breaking rules & stems)
-  float microNick = pixelNick(docCss, 22.0, 0.14, uSeed + 619u, 0.9, 2.2);
+  // 4. Sparse Crisp Micro-Nicks & Hairline Breaks (breaks outlines & rules cleanly without over-chewing body copy)
+  float microNick = pixelNick(docCss, 28.0, 0.085, uSeed + 619u, 0.7, 1.45);
 
-  // Combined print-defect lift for dark copy, lines, borders, rules, and woodcuts
-  // Rich lampblack cores with unmistakable tooth salting, cotton fiber lift,
-  // low-sort pockets, and occasional crisp micro-nicks breaking rules & stems.
+  // Combined lift for ALL elements on light paper (dark copy, muted text, teal links,
+  // dark rules, hairline borders, outline buttons, card frames, woodcut strokes)
   float textLift = max(
-    mottleLift * 0.85 + saltCore * 0.24 + saltPin * 0.28,
-    max(fiberLift * 0.84, microNick * 0.72)
+    mottleLift * 0.80 + saltCore * 0.22 + saltPin * 0.28 + hairlineBreak * 0.36,
+    max(fiberLift, microNick * 0.94)
   );
+  textLift = clamp(textLift, 0.0, 0.98);
 
-  // 5. Dark divs: refined relief woodblock grain & subtle tooth salting inside
-  //    (deep charcoal stays clean & readable behind cream text) + ragged perimeter nibble
+  // 5. Dark divs: refined woodblock grain & subtle tooth salting inside
+  //    (stays strictly below cream text!) + tight 1.8 px ragged perimeter nibble
   float inDarkBlock = 0.0;
   float edgeNibble = 0.0;
   for (int i = 0; i < ${MAX_RECTS}; i++) {
@@ -359,7 +395,6 @@ void main() {
 
     if (sd < 1.5) {
       inDarkBlock = max(inDarkBlock, smoothstep(0.5, -2.0, sd));
-      // Tight, realistic kiss-impression relief edge nibble (within 1.8 px of dark div edge)
       if (sd > -1.9 && sd < 1.0) {
         float edgeNoise = pressValueNoise(docCss / 2.2, uSeed + 809u + uint(i) * 13u);
         float edgeNick = pixelNick(docCss, 18.0, 0.24, uSeed + 881u + uint(i) * 17u, 0.9, 1.8);
@@ -373,7 +408,6 @@ void main() {
 
   float lift = textLift;
   if (inDarkBlock > 0.01) {
-    // Warped woodblock grain striations + subtle cotton fibers & fine tooth salt in dark solids
     float ca = cos(uWoodGrainAngle);
     float sa = sin(uWoodGrainAngle);
     vec2 gCss = vec2(ca * docCss.x - sa * docCss.y, sa * docCss.x + ca * docCss.y);
@@ -395,20 +429,15 @@ void main() {
     lift = mix(textLift, solidLift, inDarkBlock);
   }
 
-  // Ragged perimeter nibble lifts the dark edge cleanly toward the rag paper tone
-  lift = max(lift, edgeNibble * 0.88);
+  lift = max(lift, edgeNibble * 0.92);
 
-  // Cap strictly below cream text (#EDE5D4) & light paper (#E7DECA) so lighten never touches light elements
-  vec3 outRgb = paper * clamp(lift, 0.0, 0.88);
+  // Outside dark blocks, max cap is 1.0 * paper (safe 100% no-op on rag paper!);
+  // inside dark blocks, solidLift stays <= 0.245 (except 1.8px outer edge nibble)
+  vec3 outRgb = paper * clamp(lift, 0.0, 1.0);
   fragColor = vec4(outRgb, 1.0);
 }
 `;
 
-/**
- * Inject a tiny hidden SVG containing a static micro-displacement ink-contour filter
- * (`#xiv-ink-edge`) applied subtly to large display headings & dark rules so edges
- * exhibit organic letterpress ink spread & slight irregular bite without blurring body text.
- */
 function ensureEdgeFilterSvg() {
   if (document.getElementById("xiv-svg-filters")) return;
   const ns = "http://www.w3.org/2000/svg";
@@ -423,6 +452,10 @@ function ensureEdgeFilterSvg() {
       <filter id="xiv-ink-edge" x="-4%" y="-8%" width="108%" height="116%" color-interpolation-filters="sRGB">
         <feTurbulence type="fractalNoise" baseFrequency="0.16 0.22" numOctaves="2" seed="14" result="noise" />
         <feDisplacementMap in="SourceGraphic" in2="noise" scale="1.15" xChannelSelector="R" yChannelSelector="G" />
+      </filter>
+      <filter id="xiv-ink-fine" x="-4%" y="-12%" width="108%" height="124%" color-interpolation-filters="sRGB">
+        <feTurbulence type="fractalNoise" baseFrequency="0.19 0.24" numOctaves="2" seed="29" result="noise" />
+        <feDisplacementMap in="SourceGraphic" in2="noise" scale="0.80" xChannelSelector="R" yChannelSelector="G" />
       </filter>
     </defs>
   `;
@@ -464,8 +497,15 @@ function initXivSurface() {
     return;
   }
 
+  // Lightweight 2D multiply overlay for paper-through-cream-copy on dark divs (0 extra WebGL contexts!)
+  const knockoutCanvas = document.createElement("canvas");
+  knockoutCanvas.className = "xiv-knockout-layer";
+  knockoutCanvas.setAttribute("aria-hidden", "true");
+  const knockoutCtx = knockoutCanvas.getContext("2d", { alpha: false });
+
   ensureEdgeFilterSvg();
   document.body.appendChild(defectCanvas);
+  if (knockoutCtx) document.body.appendChild(knockoutCanvas);
 
   const quadGeo = new THREE.PlaneGeometry(2, 2);
   const orthoCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
@@ -484,6 +524,7 @@ function initXivSurface() {
   };
   const fieldsRT = new THREE.WebGLRenderTarget(TILE_CSS, TILE_CSS, rtOpts);
   const paperRT = new THREE.WebGLRenderTarget(TILE_CSS, TILE_CSS, rtOpts);
+  const knockoutRT = new THREE.WebGLRenderTarget(TILE_CSS, TILE_CSS, rtOpts);
 
   const bakeFieldsMat = new THREE.ShaderMaterial({
     glslVersion: THREE.GLSL3,
@@ -499,6 +540,18 @@ function initXivSurface() {
     uniforms: { uFields: { value: fieldsRT.texture } },
     vertexShader: FULLSCREEN_VERT,
     fragmentShader: BAKE_PAPER_FRAG,
+    depthTest: false,
+    depthWrite: false,
+  });
+
+  const bakeKnockoutMat = new THREE.ShaderMaterial({
+    glslVersion: THREE.GLSL3,
+    uniforms: {
+      uFields: { value: fieldsRT.texture },
+      uSeed: { value: 1 },
+    },
+    vertexShader: FULLSCREEN_VERT,
+    fragmentShader: BAKE_KNOCKOUT_FRAG,
     depthTest: false,
     depthWrite: false,
   });
@@ -548,15 +601,36 @@ function initXivSurface() {
   let lastRenderMs = 0;
   let bakeMs = 0;
   let paperBlobUrl = null;
+  let knockoutPattern = null;
+  let knockoutRects = [];
+  let exclRectList = [];
   let pendingRaf = 0;
   let needsRectRefresh = true;
 
   const contrastMq =
     window.matchMedia && window.matchMedia("(prefers-contrast: more)");
 
+  function rtToCanvas(rt) {
+    const pixels = new Uint8Array(TILE_CSS * TILE_CSS * 4);
+    renderer.readRenderTargetPixels(rt, 0, 0, TILE_CSS, TILE_CSS, pixels);
+    const c = document.createElement("canvas");
+    c.width = TILE_CSS;
+    c.height = TILE_CSS;
+    const ctx = c.getContext("2d");
+    const imgData = ctx.createImageData(TILE_CSS, TILE_CSS);
+    const rowBytes = TILE_CSS * 4;
+    for (let y = 0; y < TILE_CSS; y++) {
+      const srcOff = (TILE_CSS - 1 - y) * rowBytes;
+      imgData.data.set(pixels.subarray(srcOff, srcOff + rowBytes), y * rowBytes);
+    }
+    ctx.putImageData(imgData, 0, 0);
+    return c;
+  }
+
   function bakePaperAtlas(seed) {
     const t0 = performance.now();
     bakeFieldsMat.uniforms.uSeed.value = seed >>> 0;
+    bakeKnockoutMat.uniforms.uSeed.value = seed >>> 0;
 
     quadMesh.material = bakeFieldsMat;
     renderer.setRenderTarget(fieldsRT);
@@ -566,21 +640,17 @@ function initXivSurface() {
     renderer.setRenderTarget(paperRT);
     renderer.render(scene, orthoCam);
 
-    const pixels = new Uint8Array(TILE_CSS * TILE_CSS * 4);
-    renderer.readRenderTargetPixels(paperRT, 0, 0, TILE_CSS, TILE_CSS, pixels);
+    quadMesh.material = bakeKnockoutMat;
+    renderer.setRenderTarget(knockoutRT);
+    renderer.render(scene, orthoCam);
+
+    const tileCanvas = rtToCanvas(paperRT);
+    const knockoutTileCanvas = rtToCanvas(knockoutRT);
     renderer.setRenderTarget(null);
 
-    const tileCanvas = document.createElement("canvas");
-    tileCanvas.width = TILE_CSS;
-    tileCanvas.height = TILE_CSS;
-    const tctx = tileCanvas.getContext("2d");
-    const imgData = tctx.createImageData(TILE_CSS, TILE_CSS);
-    const rowBytes = TILE_CSS * 4;
-    for (let y = 0; y < TILE_CSS; y++) {
-      const srcOff = (TILE_CSS - 1 - y) * rowBytes;
-      imgData.data.set(pixels.subarray(srcOff, srcOff + rowBytes), y * rowBytes);
+    if (knockoutCtx) {
+      knockoutPattern = knockoutCtx.createPattern(knockoutTileCanvas, "repeat");
     }
-    tctx.putImageData(imgData, 0, 0);
 
     tileCanvas.toBlob((blob) => {
       if (!blob) return;
@@ -598,8 +668,6 @@ function initXivSurface() {
     bakeMs = performance.now() - t0;
     bakeCount++;
   }
-
-  const SITE_SHEET_ID = "site/cuthriell/book-rag";
 
   function applyPageSeed(rebake = true) {
     if (currentRun) return;
@@ -627,6 +695,7 @@ function initXivSurface() {
       "header.site-header > .ink-bg, .pillars-band > .ink-bg, .plate-dark > .ink-bg, .rd-card > .ink-bg, .btn-ink"
     );
     let dCount = 0;
+    knockoutRects = [];
     for (let i = 0; i < darkEls.length && dCount < MAX_RECTS; i++) {
       const el = darkEls[i];
       const r = el.getBoundingClientRect();
@@ -636,7 +705,8 @@ function initXivSurface() {
       let rw = r.width;
       let rh = r.height;
       let rad = parseFloat(getComputedStyle(el).borderTopLeftRadius) || 0;
-      if (el.parentElement && el.parentElement.matches("header.site-header")) {
+      const isHeader = Boolean(el.parentElement && el.parentElement.matches("header.site-header"));
+      if (isHeader) {
         rx -= 10;
         ry -= 10;
         rw += 20;
@@ -646,6 +716,12 @@ function initXivSurface() {
       defectUniforms.uDarkRects.value[dCount].set(rx, ry, rw, rh);
       defectUniforms.uDarkRadii.value[dCount] = rad;
       dCount++;
+
+      // Only apply paper-knockout multiply once the dark block is not pending (prevents veil mismatch)
+      const inkState = el.getAttribute("data-ink-bg");
+      if (inkState !== "pending") {
+        knockoutRects.push({ x: r.left + sx, y: r.top + sy, w: r.width, h: r.height, r: rad });
+      }
     }
     defectUniforms.uDarkCount.value = dCount;
 
@@ -653,14 +729,68 @@ function initXivSurface() {
       ".project > video, .project > .project-still, header.site-header .avatar-link, [data-no-print-defect]"
     );
     let eCount = 0;
+    exclRectList = [];
     for (let i = 0; i < exclEls.length && eCount < MAX_RECTS; i++) {
       const r = exclEls[i].getBoundingClientRect();
       if (r.width < 2 || r.height < 2) continue;
-      defectUniforms.uExclRects.value[eCount].set(r.left + sx, r.top + sy, r.width, r.height);
+      const rectObj = { x: r.left + sx, y: r.top + sy, w: r.width, h: r.height };
+      defectUniforms.uExclRects.value[eCount].set(rectObj.x, rectObj.y, rectObj.w, rectObj.h);
+      exclRectList.push(rectObj);
       eCount++;
     }
     defectUniforms.uExclCount.value = eCount;
     needsRectRefresh = false;
+  }
+
+  function renderKnockoutLayer() {
+    if (!knockoutCtx || !knockoutPattern) return;
+    if (knockoutCanvas.width !== stageW || knockoutCanvas.height !== stageH) {
+      knockoutCanvas.width = stageW;
+      knockoutCanvas.height = stageH;
+    }
+    knockoutCanvas.style.top = `${stageTop}px`;
+    knockoutCanvas.style.height = `${stageH}px`;
+
+    // White base = 100% multiply no-op everywhere on light paper
+    knockoutCtx.fillStyle = "#ffffff";
+    knockoutCtx.fillRect(0, 0, stageW, stageH);
+
+    if (contrastMq && contrastMq.matches) return;
+    if (knockoutRects.length === 0) return;
+
+    knockoutCtx.save();
+    // Clip to visible dark divs inside current stage band
+    knockoutCtx.beginPath();
+    let anyVisible = false;
+    for (let i = 0; i < knockoutRects.length; i++) {
+      const b = knockoutRects[i];
+      const ly = b.y - stageTop;
+      if (ly + b.h < 0 || ly > stageH) continue;
+      anyVisible = true;
+      if (b.r > 0 && knockoutCtx.roundRect) {
+        knockoutCtx.roundRect(b.x, ly, b.w, b.h, b.r);
+      } else {
+        knockoutCtx.rect(b.x, ly, b.w, b.h);
+      }
+    }
+    if (anyVisible) {
+      knockoutCtx.clip();
+      // Translate by (0, -stageTop) so the 1024×1024 rag paper pattern aligns to the exact pixel
+      // with .press-sheet's background-image across the entire document!
+      knockoutCtx.translate(0, -stageTop);
+      knockoutCtx.fillStyle = knockoutPattern;
+      knockoutCtx.fillRect(0, stageTop, stageW, stageH);
+    }
+    knockoutCtx.restore();
+
+    // Keep excluded media (avatar, videos, stills) pure white (no-op)
+    knockoutCtx.fillStyle = "#ffffff";
+    for (let i = 0; i < exclRectList.length; i++) {
+      const ex = exclRectList[i];
+      const ly = ex.y - stageTop;
+      if (ly + ex.h < 0 || ly > stageH) continue;
+      knockoutCtx.fillRect(ex.x, ly, ex.w, ex.h);
+    }
   }
 
   function computeWindow() {
@@ -677,7 +807,6 @@ function initXivSurface() {
       Math.floor((sy - STAGE_BLEED_Y) / STAGE_STEP_Y) * STAGE_STEP_Y
     );
     const desiredH = Math.min(docH - desiredTop, viewH + STAGE_BLEED_Y * 2);
-    // Crisp Retina salting & fiber streaks at up to 2x DPR (fast because fieldsRT is pre-baked!)
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
     return {
       docW,
@@ -731,6 +860,8 @@ function initXivSurface() {
     renderer.setRenderTarget(null);
     renderer.render(scene, orthoCam);
 
+    renderKnockoutLayer();
+
     lastRenderMs = performance.now() - t0;
     renderCount++;
   }
@@ -755,9 +886,33 @@ function initXivSurface() {
     document.fonts.ready.then(() => scheduleRender(true)).catch(() => {});
   }
 
+  // Observe data-ink-bg transitions on dark blocks so paper-knockout activates cleanly
+  // without touching requestAnimationFrame (keeps press.js animation scheduling isolated).
+  if (typeof MutationObserver === "function") {
+    let koQueued = false;
+    const mo = new MutationObserver((mutations) => {
+      for (let i = 0; i < mutations.length; i++) {
+        if (mutations[i].attributeName === "data-ink-bg") {
+          if (!koQueued) {
+            koQueued = true;
+            queueMicrotask(() => {
+              koQueued = false;
+              collectRects();
+              renderKnockoutLayer();
+            });
+          }
+          return;
+        }
+      }
+    });
+    mo.observe(document.body, {
+      subtree: true,
+      attributes: true,
+      attributeFilter: ["data-ink-bg"],
+    });
+  }
+
   document.body.addEventListener("htmx:afterSwap", () => {
-    // Preserve the exact same paper sheet across navigation (zero blink / zero re-bake);
-    // only refresh dark-block & media exclusion rects for the new <main> content.
     stageTop = -99999;
     scheduleRender(true);
     setTimeout(() => scheduleRender(true), 180);
@@ -790,6 +945,7 @@ function initXivSurface() {
       stageH,
       stageDpr,
       darkCount: defectUniforms.uDarkCount.value,
+      knockoutCount: knockoutRects.length,
       exclCount: defectUniforms.uExclCount.value,
       renderCount,
       bakeCount,
