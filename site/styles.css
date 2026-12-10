@@ -130,11 +130,11 @@ main > .xiv-defect-layer {
 }
 
 .xiv-surface-ready .xiv-ink-light {
-  opacity: 0.87;
+  opacity: 0.95;
 }
 
 .xiv-surface-ready .xiv-ink-light-2 {
-  opacity: 0.78;
+  opacity: 0.91;
 }
 
 /* Inside dark blocks, heavy dark ink encroaches gently inward on knocked-out cream text,
@@ -150,14 +150,14 @@ main > .xiv-defect-layer {
 .xiv-surface-ready .pillars-band .xiv-ink-light,
 .xiv-surface-ready .rd-card .xiv-ink-light {
   opacity: 1;
-  text-shadow: 0 0 0.26px rgba(231, 222, 202, 0.22);
+  text-shadow: 0 0 0.16px rgba(231, 222, 202, 0.09);
 }
 
 .xiv-surface-ready .plate-dark .xiv-ink-light-2,
 .xiv-surface-ready .pillars-band .xiv-ink-light-2,
 .xiv-surface-ready .rd-card .xiv-ink-light-2 {
   opacity: 1;
-  text-shadow: 0 0 0.34px rgba(231, 222, 202, 0.30);
+  text-shadow: 0 0 0.20px rgba(231, 222, 202, 0.12);
 }
 
 /* Non-text dark ink elements (rules, outlines, borders, buttons, tags, woodcuts)
@@ -170,7 +170,7 @@ main > .xiv-defect-layer {
 
 .xiv-surface-ready hr.xiv-el-light,
 .xiv-surface-ready .ink-rule.xiv-el-light {
-  background: rgba(25, 25, 24, 0.20);
+  background: rgba(25, 25, 24, 0.26);
 }
 
 .xiv-surface-ready .resume-header.xiv-el-heavy::after,
@@ -200,7 +200,7 @@ main > .xiv-defect-layer {
 }
 
 .xiv-surface-ready .btn-outline.xiv-el-light {
-  border-color: rgba(25, 25, 24, 0.20);
+  border-color: rgba(25, 25, 24, 0.26);
 }
 
 .xiv-surface-ready .tag-list li.xiv-el-heavy {
@@ -208,7 +208,7 @@ main > .xiv-defect-layer {
 }
 
 .xiv-surface-ready .tag-list li.xiv-el-light {
-  border-color: rgba(25, 25, 24, 0.11);
+  border-color: rgba(25, 25, 24, 0.14);
 }
 
 .xiv-surface-ready .pull-quote.xiv-el-heavy {
@@ -235,7 +235,7 @@ main > .xiv-defect-layer {
 .xiv-surface-ready .plate-paper > .ink-bg.xiv-el-light,
 .xiv-surface-ready .project > .ink-bg.xiv-el-light,
 .xiv-surface-ready .resume-panel > .ink-bg.xiv-el-light {
-  border-color: rgba(25, 25, 24, 0.15);
+  border-color: rgba(25, 25, 24, 0.20);
 }
 
 /* Engraved woodcut plates on light rag paper pick up static contrast/brightness drift
@@ -245,7 +245,7 @@ main > .xiv-defect-layer {
 }
 
 .xiv-surface-ready .ink-plate[data-stock="light"] .ink-stage.xiv-el-light img {
-  filter: contrast(0.93) brightness(1.04);
+  filter: contrast(0.97) brightness(1.016);
 }
 
 /* One-shot Three.js WebGL2 baked XIV textures (0 live extra WebGL contexts):

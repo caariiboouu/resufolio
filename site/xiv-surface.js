@@ -243,7 +243,7 @@ void main() {
   // Periodic roller ghosting + micro grain
   float ghostBand = sin(fUv.y * 6.2831853 * 2.0 + 0.7) * 0.035;
   float microGrain = periodicValueNoise(fUv, ivec2(512), uSeed + 313u);
-  float valleyRaw = (1.0 - tooth) * 0.56 + (1.0 - microGrain) * 0.44 + starveZone * 0.26 - heavyZone * 0.22;
+  float valleyRaw = (1.0 - tooth) * 0.56 + (1.0 - microGrain) * 0.44 + starveZone * 0.104 - heavyZone * 0.22;
 
   // Seamless periodic warped woodblock grain (260 horizontal/diagonal-warped ridges per 1024px)
   float warp = periodicValueNoise(fUv, ivec2(64), uSeed + 409u) * 3.6;
@@ -254,15 +254,15 @@ void main() {
   float darkSalt = smoothstep(0.64, 0.90, valleyRaw);
   float microNick = periodicNick(fUv, 36, 0.085, uSeed + 619u, 0.7, 1.45) * (1.0 - heavyZone * 0.90);
 
-  // Heavy zones flood deep jet lampblack (#161615); starved zones open up woodblock grain & tooth
-  float baseSolid = mix(0.118, 0.0, heavyZone * 0.92) + starveZone * 0.055;
+  // Heavy zones flood deep jet lampblack (#161615); starved zones gently open woodblock grain & tooth
+  float baseSolid = mix(0.118, 0.0, heavyZone * 0.92) + starveZone * 0.022;
   float solidLift = clamp(
     baseSolid +
-    grainRidge * (0.048 + starveZone * 0.044) * (1.0 - heavyZone * 0.85) +
+    grainRidge * (0.048 + starveZone * 0.018) * (1.0 - heavyZone * 0.85) +
     (0.52 - formation) * 0.048 * (1.0 - heavyZone * 0.70) +
     max(0.0, -ghostBand) * 0.08 +
-    fiberMask * (0.036 + starveZone * 0.028) * (1.0 - heavyZone * 0.80) +
-    darkSalt * (0.058 + starveZone * 0.045) * dampHeavy +
+    fiberMask * (0.036 + starveZone * 0.011) * (1.0 - heavyZone * 0.80) +
+    darkSalt * (0.058 + starveZone * 0.018) * dampHeavy +
     microNick * 0.055,
     0.0,
     0.245
@@ -339,19 +339,19 @@ void main() {
 
   float sortPocket = periodicValueNoise(fUv, ivec2(78), uSeed + 711u);
   float lowSort = smoothstep(0.74, 0.98, sortPocket);
-  float inkStarve = clamp(lowSort * 0.16 + starveZone * 0.34, 0.0, 0.44);
+  float inkStarve = clamp(lowSort * 0.064 + starveZone * 0.136, 0.0, 0.176);
 
   float microGrain = periodicValueNoise(fUv, ivec2(512), uSeed + 313u);
-  float valleyRaw = (1.0 - tooth) * 0.56 + (1.0 - microGrain) * 0.44 + inkStarve * 0.28 - heavyZone * 0.22;
+  float valleyRaw = (1.0 - tooth) * 0.56 + (1.0 - microGrain) * 0.44 + inkStarve * 0.16 - heavyZone * 0.22;
   float saltCore = smoothstep(0.66, 0.87, valleyRaw) * dampHeavy;
   float saltPin = smoothstep(0.78, 0.93, valleyRaw) * dampHeavy;
   float hairlineBreak = smoothstep(0.86, 0.97, valleyRaw) * dampHeavy;
 
   float fiberMask = smoothstep(0.50, 0.94, abs(fibers));
   float fiberCrest = smoothstep(0.84, 0.99, abs(fibers));
-  float fiberLift = max(fiberMask * (0.26 + starveZone * 0.14), fiberCrest * 0.60) * dampHeavy;
+  float fiberLift = max(fiberMask * (0.26 + starveZone * 0.056), fiberCrest * 0.60) * dampHeavy;
 
-  float mottleLift = (smoothstep(0.34, 0.64, 0.85 - formation) * 0.12 + inkStarve * 0.56) * (1.0 - heavyZone * 0.78);
+  float mottleLift = (smoothstep(0.34, 0.64, 0.85 - formation) * 0.06 + inkStarve * 0.34) * (1.0 - heavyZone * 0.78);
   float microNick = periodicNick(fUv, 36, 0.085, uSeed + 619u, 0.7, 1.45) * (1.0 - heavyZone * 0.90);
 
   float lift = clamp(
