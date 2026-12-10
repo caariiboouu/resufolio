@@ -1,0 +1,213 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#171716" />
+  <title>XIV Press Lab — Three.js Paper &amp; Print-Defect Engine · Joel Cuthriell</title>
+  <link rel="icon" type="image/x-icon" href="/favicon.ico" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;500;600&family=Newsreader:ital,opsz,wght@0,6..72,400;0,6..72,500;0,6..72,600;1,6..72,400&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/press-lab/press-lab.css?v=1" />
+  <meta name="description" content="Interactive Three.js WebGL2 recreation of XIV's procedural paper and letterpress/litho print-defect engine: formation, 20 µm rag fibers, shive specks, tooth salting, squash rims, color-stone registration, and hand-set type sorts." />
+</head>
+<body>
+  <header class="lab-header">
+    <div class="lab-brand">
+      <a href="/">Joel Cuthriell</a>
+      <span class="lab-badge"><span class="lab-badge-dot"></span>XIV Press Lab · Three.js GLSL3</span>
+    </div>
+    <nav class="lab-nav" aria-label="Primary">
+      <a href="/">About</a>
+      <a href="/projects/">Projects</a>
+      <a href="/resume/">Resume</a>
+    </nav>
+  </header>
+
+  <main class="lab-shell">
+    <!-- Three.js Inspection Stage -->
+    <section class="lab-stage" id="lab-stage" aria-label="Interactive printed sheet viewport">
+      <canvas id="press-canvas"></canvas>
+
+      <div class="stage-hud" aria-live="polite">
+        <div class="hud-pill" id="hud-sheet">
+          <strong id="hud-stock">Book Rag</strong>
+          <span>·</span>
+          <span id="hud-seed">Pull #001</span>
+        </div>
+        <div class="hud-pill" id="hud-scale">
+          <span id="hud-zoom">1.0×</span>
+          <span>·</span>
+          <span id="hud-um">— µm/px</span>
+          <span>·</span>
+          <span id="hud-ms">— ms</span>
+        </div>
+        <div class="hud-pill is-proof" id="hud-proof-pill" hidden>
+          CLEAN DIGITAL PROOF
+        </div>
+      </div>
+
+      <div class="split-overlay" id="split-overlay">
+        <div class="split-labels">
+          <span class="split-tag">Clean Digital Proof</span>
+          <span class="split-tag">XIV Printed Sheet</span>
+        </div>
+        <div class="split-handle" id="split-handle" role="slider" aria-label="Split comparison position" aria-valuemin="5" aria-valuemax="95" aria-valuenow="50" tabindex="0">
+          <div class="split-knob">⇄</div>
+        </div>
+      </div>
+
+      <div class="loupe-ring" id="loupe-ring" aria-hidden="true">
+        <canvas id="loupe-canvas" width="220" height="220"></canvas>
+      </div>
+
+      <div class="stage-hint">
+        Drag to tilt / pan · Scroll to zoom · Space = Clean Proof · L = Loupe · Double-click = Reset
+      </div>
+
+      <div class="stage-toolbar" role="toolbar" aria-label="Sheet inspection tools">
+        <button class="tb-btn is-primary" id="btn-pull" type="button" title="Generate a new deterministic sheet seed">Pull Sheet</button>
+        <button class="tb-btn" id="btn-clean" type="button" title="Hold (or hold Space) to inspect the untouched digital proof">Hold: Clean Proof</button>
+        <button class="tb-btn" id="btn-split" type="button" aria-pressed="false">Split Wipe</button>
+        <span class="tb-sep" aria-hidden="true"></span>
+        <button class="tb-btn" id="btn-loupe" type="button" aria-pressed="false" title="Nearest-neighbor pixel magnifier (L)">Loupe</button>
+        <select class="tb-select" id="sel-loupe-zoom" aria-label="Loupe magnification">
+          <option value="4">4×</option>
+          <option value="6" selected>6×</option>
+          <option value="8">8×</option>
+          <option value="12">12×</option>
+        </select>
+        <span class="tb-sep" aria-hidden="true"></span>
+        <button class="tb-btn" id="btn-flat" type="button" aria-pressed="false">Flat 2D</button>
+        <button class="tb-btn" id="btn-zoom-out" type="button" aria-label="Zoom out">−</button>
+        <button class="tb-btn" id="btn-zoom-in" type="button" aria-label="Zoom in">+</button>
+        <button class="tb-btn" id="btn-reset-view" type="button">Reset</button>
+      </div>
+    </section>
+
+    <!-- Lab Inspector Sidebar -->
+    <aside class="lab-panel" aria-label="Press Lab controls">
+      <section class="panel-section">
+        <h2 class="panel-title">Specimen <span class="meta">§12 Lab</span></h2>
+        <div class="seg-grid" id="specimen-grid">
+          <button class="seg-btn is-active" data-specimen="broadsheet" type="button">XIV Broadsheet</button>
+          <button class="seg-btn" data-specimen="typeLadder" type="button">Type Ladder</button>
+          <button class="seg-btn" data-specimen="calibration" type="button">Solids &amp; Register</button>
+          <button class="seg-btn" data-specimen="woodcut" type="button">Woodcut Plate</button>
+          <button class="seg-btn span-2" data-specimen="paperOnly" type="button">Paper Stock Only (Unprinted)</button>
+        </div>
+      </section>
+
+      <section class="panel-section">
+        <h2 class="panel-title">Paper Stock <span class="meta">§5 Presets</span></h2>
+        <div class="stock-grid" id="stock-grid">
+          <button class="stock-card is-active" data-stock="bookRag" type="button">
+            <span class="stock-swatch">
+              <span class="stock-swatch-paper" style="background:#E7DECA"></span>
+              <span class="stock-swatch-ink" style="background:#191918"></span>
+            </span>
+            <span class="stock-card-name">Book Rag</span>
+          </button>
+          <button class="stock-card" data-stock="playingCard" type="button">
+            <span class="stock-swatch">
+              <span class="stock-swatch-paper" style="background:#F3ECDC"></span>
+              <span class="stock-swatch-ink" style="background:#B84C00"></span>
+            </span>
+            <span class="stock-card-name">Playing Card</span>
+          </button>
+          <button class="stock-card" data-stock="blackCard" type="button">
+            <span class="stock-swatch">
+              <span class="stock-swatch-paper" style="background:#1A1A19"></span>
+              <span class="stock-swatch-ink" style="background:#EDE5D4"></span>
+            </span>
+            <span class="stock-card-name">Black Card</span>
+          </button>
+        </div>
+      </section>
+
+      <section class="panel-section">
+        <h2 class="panel-title">Paper Fields <span class="meta">4 procedural</span></h2>
+        <div class="ctrl-row">
+          <div class="ctrl-head"><label for="sl-formation">Formation Flocs</label><span class="ctrl-val" id="val-formation">1.0×</span></div>
+          <input id="sl-formation" type="range" min="0" max="3" step="0.05" value="1" />
+        </div>
+        <div class="ctrl-row">
+          <div class="ctrl-head"><label for="sl-fibers">Rag Fibers (18–20 µm)</label><span class="ctrl-val" id="val-fibers">1.0×</span></div>
+          <input id="sl-fibers" type="range" min="0" max="3" step="0.05" value="1" />
+        </div>
+        <div class="ctrl-row">
+          <div class="ctrl-head"><label for="sl-specks">Shive Specks</label><span class="ctrl-val" id="val-specks">1.0×</span></div>
+          <input id="sl-specks" type="range" min="0" max="3" step="0.05" value="1" />
+        </div>
+        <div class="ctrl-row">
+          <div class="ctrl-head"><label for="sl-tooth">Tooth &amp; Raking Light</label><span class="ctrl-val" id="val-tooth">1.0×</span></div>
+          <input id="sl-tooth" type="range" min="0" max="3" step="0.05" value="1" />
+        </div>
+      </section>
+
+      <section class="panel-section">
+        <h2 class="panel-title">Ink &amp; Print Defects <span class="meta">§6–§8</span></h2>
+        <div class="ctrl-row">
+          <div class="ctrl-head"><label for="sl-ink-bias">Ink State I(p) (Light ↔ Heavy)</label><span class="ctrl-val" id="val-ink-bias">0.00</span></div>
+          <input id="sl-ink-bias" type="range" min="-1" max="1" step="0.02" value="0" />
+        </div>
+        <div class="ctrl-row">
+          <div class="ctrl-head"><label for="sl-halo">Relief Squash Rim / Halo</label><span class="ctrl-val" id="val-halo">1.0×</span></div>
+          <input id="sl-halo" type="range" min="0" max="3" step="0.05" value="1" />
+        </div>
+        <div class="ctrl-row">
+          <div class="ctrl-head"><label for="sl-salt">Tooth Salting / Reception</label><span class="ctrl-val" id="val-salt">1.0×</span></div>
+          <input id="sl-salt" type="range" min="0" max="2.5" step="0.05" value="1" />
+        </div>
+        <div class="ctrl-row">
+          <div class="ctrl-head"><label for="sl-wood">Wood Grain (Relief Solids)</label><span class="ctrl-val" id="val-wood">1.0×</span></div>
+          <input id="sl-wood" type="range" min="0" max="2.5" step="0.05" value="1" />
+        </div>
+        <div class="ctrl-row">
+          <div class="ctrl-head"><label for="sl-wicking">Fiber Wicking</label><span class="ctrl-val" id="val-wicking">1.0×</span></div>
+          <input id="sl-wicking" type="range" min="0" max="2.5" step="0.05" value="1" />
+        </div>
+        <div class="ctrl-row">
+          <div class="ctrl-head"><label for="sl-events">Blots &amp; Nicks (2 mm cells)</label><span class="ctrl-val" id="val-events">1.0×</span></div>
+          <input id="sl-events" type="range" min="0" max="2.5" step="0.05" value="1" />
+        </div>
+        <div class="ctrl-row">
+          <div class="ctrl-head"><label for="sl-reg">Litho Plate Registration</label><span class="ctrl-val" id="val-reg">1.0×</span></div>
+          <input id="sl-reg" type="range" min="0" max="3" step="0.05" value="1" />
+        </div>
+        <div class="ctrl-row">
+          <div class="ctrl-head"><label for="sl-sorts">Hand-Set Type Sorts (§7)</label><span class="ctrl-val" id="val-sorts">1.0×</span></div>
+          <input id="sl-sorts" type="range" min="0" max="2" step="0.05" value="1" />
+        </div>
+      </section>
+
+      <section class="panel-section">
+        <h2 class="panel-title">Accessibility &amp; Press Run <span class="meta">§9 · §11</span></h2>
+        <label class="toggle-row">
+          <div>
+            <span>Increase Contrast Proof</span>
+            <small>Clamps I ≥ 0; disables salting, nicks &amp; low sorts</small>
+          </div>
+          <input id="chk-contrast" type="checkbox" />
+        </label>
+
+        <dl class="telemetry-box">
+          <dt>GPU Seed (24-bit)</dt><dd id="tel-seed">—</dd>
+          <dt>Litho Reg. (P1/P2/P3)</dt><dd id="tel-reg">—</dd>
+          <dt>Roller Ghost Period</dt><dd id="tel-ghost">—</dd>
+          <dt>Type Sorts Drawn</dt><dd id="tel-sorts">—</dd>
+          <dt>Worst-Case Contrast</dt><dd id="tel-contrast">—</dd>
+        </dl>
+
+        <div class="panel-actions">
+          <button id="btn-reset-params" type="button">Reset Defaults</button>
+          <button id="btn-copy-preset" type="button">Copy Preset JSON</button>
+        </div>
+      </section>
+    </aside>
+  </main>
+
+  <script type="module" src="/press-lab/press-lab.js?v=1"></script>
+</body>
+</html>
