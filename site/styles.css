@@ -166,6 +166,94 @@ canvas.xiv-knockout-layer {
   text-shadow: 0 0 calc(var(--xiv-l, 0) * 0.34px) rgb(231 222 202 / calc(var(--xiv-l, 0) * 28%));
 }
 
+/* Non-text dark ink elements (rules, outlines, borders, buttons, tags, woodcuts)
+   responding to the exact same shared heavy / starved press-run I(p) field */
+.xiv-surface-ready hr.xiv-el-heavy,
+.xiv-surface-ready .ink-rule.xiv-el-heavy {
+  background: #0D0D0C;
+  box-shadow: 0 0 calc(var(--xiv-h, 0) * 0.85px) rgb(13 13 12 / calc(var(--xiv-h, 0) * 65%));
+}
+
+.xiv-surface-ready hr.xiv-el-light,
+.xiv-surface-ready .ink-rule.xiv-el-light {
+  background: rgb(25 25 24 / calc(0.30 - var(--xiv-l, 0) * 0.11));
+}
+
+.xiv-surface-ready .resume-header.xiv-el-heavy::after,
+.xiv-surface-ready footer.site-footer.xiv-el-heavy::before {
+  background: #0D0D0C;
+  box-shadow: 0 0 calc(var(--xiv-h, 0) * 0.9px) rgb(13 13 12 / calc(var(--xiv-h, 0) * 60%));
+}
+
+.xiv-surface-ready .btn-ink.xiv-el-heavy {
+  background: #0E0E0D;
+  border-color: #0E0E0D;
+  box-shadow: 0 0 calc(var(--xiv-h, 0) * 1.1px) rgb(14 14 13 / calc(var(--xiv-h, 0) * 45%));
+}
+
+.xiv-surface-ready .btn-ink.xiv-el-heavy:hover {
+  box-shadow: 0 0 0 1.5px var(--ink);
+}
+
+.xiv-surface-ready .btn-outline.xiv-el-heavy {
+  border-color: rgb(25 25 24 / calc(0.30 + var(--xiv-h, 0) * 0.38));
+  box-shadow: inset 0 0 calc(var(--xiv-h, 0) * 0.7px) rgb(25 25 24 / calc(var(--xiv-h, 0) * 35%));
+}
+
+.xiv-surface-ready .btn-outline.xiv-el-heavy:hover {
+  border-color: var(--ink);
+  box-shadow: inset 0 0 0 1px var(--ink), 0 0 0 0.5px var(--ink);
+}
+
+.xiv-surface-ready .btn-outline.xiv-el-light {
+  border-color: rgb(25 25 24 / calc(0.30 - var(--xiv-l, 0) * 0.11));
+}
+
+.xiv-surface-ready .tag-list li.xiv-el-heavy {
+  border-color: rgb(25 25 24 / calc(0.18 + var(--xiv-h, 0) * 0.28));
+}
+
+.xiv-surface-ready .tag-list li.xiv-el-light {
+  border-color: rgb(25 25 24 / calc(0.16 - var(--xiv-l, 0) * 0.06));
+}
+
+.xiv-surface-ready .pull-quote.xiv-el-heavy {
+  border-left-color: color-mix(in srgb, var(--teal-ink) 75%, #0D0D0C);
+  box-shadow: inset calc(var(--xiv-h, 0) * 0.9px) 0 0 0 rgb(37 80 71 / calc(var(--xiv-h, 0) * 55%));
+}
+
+.xiv-surface-ready .plate-label.xiv-el-heavy {
+  border-top-color: rgb(25 25 24 / calc(0.16 + var(--xiv-h, 0) * 0.28));
+}
+
+.xiv-surface-ready .section-heading.xiv-el-heavy,
+.xiv-surface-ready .footer-inner.xiv-el-heavy,
+.xiv-surface-ready .resume-panel h2.xiv-el-heavy {
+  border-bottom-color: rgb(25 25 24 / calc(0.30 + var(--xiv-h, 0) * 0.34));
+}
+
+.xiv-surface-ready .plate-paper > .ink-bg.xiv-el-heavy,
+.xiv-surface-ready .project > .ink-bg.xiv-el-heavy,
+.xiv-surface-ready .resume-panel > .ink-bg.xiv-el-heavy {
+  border-color: rgb(25 25 24 / calc(0.28 + var(--xiv-h, 0) * 0.30));
+}
+
+.xiv-surface-ready .plate-paper > .ink-bg.xiv-el-light,
+.xiv-surface-ready .project > .ink-bg.xiv-el-light,
+.xiv-surface-ready .resume-panel > .ink-bg.xiv-el-light {
+  border-color: rgb(25 25 24 / calc(0.24 - var(--xiv-l, 0) * 0.10));
+}
+
+/* Engraved woodcut plates on light rag paper pick up heavy-ink line spread or starved thinning */
+.xiv-surface-ready .ink-plate[data-stock="light"] .ink-stage.xiv-el-heavy img {
+  filter: contrast(calc(1 + var(--xiv-h, 0) * 0.14))
+    drop-shadow(0 0 calc(var(--xiv-h, 0) * 0.45px) rgb(16 16 15 / calc(var(--xiv-h, 0) * 42%)));
+}
+
+.xiv-surface-ready .ink-plate[data-stock="light"] .ink-stage.xiv-el-light img {
+  filter: contrast(calc(1 - var(--xiv-l, 0) * 0.08)) brightness(calc(1 + var(--xiv-l, 0) * 0.05));
+}
+
 /* When Three.js procedural XIV paper & defects are active:
    - .press-sheet uses the Three.js-baked 1024×1024 seamless procedural Book Rag sheet
    - Light cards let the procedural rag paper shine cleanly through
@@ -261,6 +349,13 @@ canvas.xiv-knockout-layer {
     color: inherit !important;
     opacity: 1 !important;
     text-shadow: none !important;
+  }
+
+  .xiv-surface-ready .xiv-el-heavy,
+  .xiv-surface-ready .xiv-el-light,
+  .xiv-surface-ready .ink-plate .ink-stage img {
+    filter: none !important;
+    box-shadow: none !important;
   }
 }
 

@@ -32,7 +32,11 @@ test("Homepage mounts Three.js WebGL2 procedural paper and dark print-defect ove
   assert.ok(state.inkZones && state.inkZones.total > 40, `expected tagged ink runs, got ${JSON.stringify(state.inkZones)}`);
   assert.ok(state.inkZones.heavy > 0, `expected heavy-ink text sections, got ${JSON.stringify(state.inkZones)}`);
   assert.ok(state.inkZones.light > 0, `expected light-ink text sections, got ${JSON.stringify(state.inkZones)}`);
+  assert.ok(state.inkZones.elements >= 8, `expected non-text dark elements classified, got ${JSON.stringify(state.inkZones)}`);
   assert.ok(state.renderCount >= 1);
+
+  const heroText = await page.eval(`document.querySelector(".hero h1").textContent.replace(/\\s+/g, " ").trim()`);
+  assert.ok(heroText.includes("feels right in"), `expected whitespace preserved around inline <em>, got: ${heroText}`);
 
   const layers = await page.eval(`(() => {
     const d = document.querySelector("canvas.xiv-defect-gl");

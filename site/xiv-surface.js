@@ -427,16 +427,17 @@ void main() {
     float warp = pressValueNoise(gCss / 15.0, uSeed + 409u) * 3.6;
     float grainWave = 0.5 + 0.5 * sin((gCss.y / 3.8) * 6.2831853 + warp);
     float grainRidge = smoothstep(0.45, 0.98, grainWave);
-    float darkSalt = smoothstep(0.66, 0.92, valleyRaw);
+    float darkSalt = smoothstep(0.64, 0.90, valleyRaw);
+    // Heavy zones flood solid deep lampblack (lift → 0); starved zones open up
+    // woodblock grain, formation mottle, cotton fibers, and uncoated rag tooth salting!
+    float baseSolid = mix(0.118, 0.0, heavyZone * 0.92) + starveZone * 0.055;
     float solidLift = clamp(
-      0.105 +
-      grainRidge * (0.044 + starveZone * 0.030) * (1.0 - heavyZone * 0.55) +
-      (0.52 - formation) * 0.045 +
+      baseSolid +
+      grainRidge * (0.048 + starveZone * 0.044) * (1.0 - heavyZone * 0.85) +
+      (0.52 - formation) * 0.048 * (1.0 - heavyZone * 0.70) +
       max(0.0, -ghostBand) * 0.08 +
-      starveZone * 0.032 -
-      heavyZone * 0.022 +
-      fiberMask * 0.042 * (1.0 - heavyZone * 0.6) +
-      darkSalt * 0.068 * dampHeavy +
+      fiberMask * (0.036 + starveZone * 0.028) * (1.0 - heavyZone * 0.80) +
+      darkSalt * (0.058 + starveZone * 0.045) * dampHeavy +
       microNick * 0.055,
       0.0,
       0.245
@@ -444,7 +445,8 @@ void main() {
     lift = mix(textLift, solidLift, inDarkBlock);
   }
 
-  lift = max(lift, edgeNibble * 0.92);
+  // Tight ragged relief edge nibble softens in heavy flooded zones and opens slightly in starved zones
+  lift = max(lift, edgeNibble * mix(0.92, 0.52, heavyZone));
 
   // Outside dark blocks, max cap is 1.0 * paper (safe 100% no-op on rag paper!);
   // inside dark blocks, solidLift stays <= 0.245 (except 1.8px outer edge nibble)
@@ -910,7 +912,27 @@ function initXivSurface() {
   const ZONE_BLOCK_SEL =
     "main h1, main h2, main h3, main p, main li, main .pull-quote, main .plate-label";
 
-  let inkZoneStats = { total: 0, heavy: 0, light: 0 };
+  // Non-text dark ink elements (buttons, outlines, tags, dividers, rules, card borders, woodcuts)
+  const INK_ELEMENT_SEL = [
+    "main hr",
+    "main .ink-rule",
+    "main .btn-ink",
+    "main .btn-outline",
+    "main .tag-list li",
+    "main .pull-quote",
+    "main .plate-label",
+    "main .section-heading",
+    "main .footer-inner",
+    "main .resume-panel h2",
+    "main .plate-paper > .ink-bg",
+    "main .project > .ink-bg",
+    "main .resume-panel > .ink-bg",
+    "main .ink-plate[data-stock='light'] .ink-stage",
+    "main .resume-header",
+    "main footer.site-footer",
+  ].join(", ");
+
+  let inkZoneStats = { total: 0, heavy: 0, light: 0, elements: 0 };
 
   /**
    * Wrap plain text nodes inside editorial copy blocks into zero-reflow 2–3 word spans
@@ -936,7 +958,7 @@ function initXivSurface() {
 
       for (let t = 0; t < textNodes.length; t++) {
         const tn = textNodes[t];
-        const parts = tn.nodeValue.match(/\S+\s*/g);
+        const parts = tn.nodeValue.match(/\s*\S+\s*/g);
         if (!parts || parts.length === 0) continue;
         const frag = document.createDocumentFragment();
         // Per-word spans allow smooth continuous gradient transitions across heavy/starved zones
@@ -996,7 +1018,37 @@ function initXivSurface() {
         span.className = nextClass;
       }
     }
-    inkZoneStats = { total: runs.length, heavy, light };
+
+    // Also classify ALL non-text dark ink elements (rules, outlines, borders, buttons, tags, woodcuts)
+    // using the exact same shared continuous I(p) field!
+    const inkEls = document.querySelectorAll(INK_ELEMENT_SEL);
+    let elCount = 0;
+    for (let i = 0; i < inkEls.length; i++) {
+      const el = inkEls[i];
+      const r = el.getBoundingClientRect();
+      if (r.width < 1 || r.height < 1) continue;
+      const cx = r.left + sx + r.width * 0.5;
+      const cy = r.top + sy + r.height * 0.5;
+      const ink = evalInkState(cx, cy, seed);
+      const h = ink > 0.12 ? Math.min(1, (ink - 0.12) / 0.50) : 0;
+      const l = ink < -0.12 ? Math.min(1, (-ink - 0.12) / 0.50) : 0;
+
+      el.classList.toggle("xiv-el-heavy", h > 0.02);
+      el.classList.toggle("xiv-el-light", l > 0.02);
+      if (h > 0.02) {
+        el.style.setProperty("--xiv-h", h.toFixed(3));
+        el.style.removeProperty("--xiv-l");
+      } else if (l > 0.02) {
+        el.style.setProperty("--xiv-l", l.toFixed(3));
+        el.style.removeProperty("--xiv-h");
+      } else {
+        el.style.removeProperty("--xiv-h");
+        el.style.removeProperty("--xiv-l");
+      }
+      elCount++;
+    }
+
+    inkZoneStats = { total: runs.length, heavy, light, elements: elCount };
   }
 
   applyPageSeed(true);
