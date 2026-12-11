@@ -8,9 +8,9 @@
   "use strict";
 
   // Bottom band runs the bleed-in, top band runs the evaporation, as a
-  // fraction of viewport height. The top band is smaller because people read
-  // near the top of the screen.
-  const BANDS = { bottom: 0.2, top: 0.12 };
+  // fraction of viewport height. Insets begin ink-in slightly above the
+  // bottom edge and finish ink-out just before the top edge.
+  const BANDS = { bottom: 0.3, bottomInset: 0.05, top: 0.18, topInset: 0.02 };
 
   const clamp01 = (v) => (v <= 0 ? 0 : v >= 1 ? 1 : v);
 
@@ -30,15 +30,19 @@
   // scroll-invariant quantities so the result stays a pure function of scroll.
   function inkTarget(top, bottom, vh, scrollY, maxScroll) {
     const inBand = BANDS.bottom * vh;
+    const inInset = BANDS.bottomInset * vh;
     const outBand = BANDS.top * vh;
+    const outInset = BANDS.topInset * vh;
 
     const reach = top - (maxScroll - scrollY); // top at max scroll
     const inEnd = Math.max(vh - inBand, Math.min(reach, vh - 1));
-    const inVis = clamp01((vh - top) / (vh - inEnd));
+    const inStart = Math.max(inEnd + 1, vh - inInset);
+    const inVis = clamp01((inStart - top) / (inStart - inEnd));
 
     const bottomAtZero = bottom + scrollY; // bottom at scroll 0
     const outStart = Math.min(outBand, Math.max(bottomAtZero, 1));
-    const outVis = clamp01(bottom / outStart);
+    const outEnd = Math.min(outInset, Math.max(0, outStart - 1));
+    const outVis = clamp01((bottom - outEnd) / (outStart - outEnd));
 
     return inVis <= outVis
       ? { vis: shapeBand(inVis), phase: "in" }
@@ -47,7 +51,7 @@
 
   // Exponential ease of `current` toward `target` over dtMs, frame-rate
   // independent; snaps once within 0.002 so the RAF loop can go idle.
-  function smoothToward(current, target, dtMs, tauMs = 115) {
+  function smoothToward(current, target, dtMs, tauMs = 172) {
     if (dtMs <= 0) return current;
     const next = current + (target - current) * (1 - Math.exp(-dtMs / tauMs));
     return Math.abs(target - next) < 0.002 ? target : next;

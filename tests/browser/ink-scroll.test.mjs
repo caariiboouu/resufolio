@@ -44,7 +44,7 @@ test("parked element in bottom band stays partial and stable", async () => {
   const items = await snap(page);
   const idx = items.findIndex((i) => i.kind === "text" && !i.pinned && i.top > 1800);
   assert.ok(idx >= 0, "need a text item below 1800px");
-  await page.scrollTo(items[idx].top - 810);
+  await page.scrollTo(items[idx].top - 742.5);
   await settle(page);
   const expected = await page.eval("PressInkMath.shapeBand(0.5)");
   const parked = (await snap(page))[idx];
@@ -61,7 +61,7 @@ test("max scroll inks everything visible", async () => {
   const page = await openReady();
   await page.scrollTo(await maxScroll(page));
   await settle(page);
-  const visible = (await snap(page)).filter((i) => i.top < VH && i.bottom >= 0.12 * VH);
+  const visible = (await snap(page)).filter((i) => i.top < VH && i.bottom >= 0.18 * VH);
   assert.ok(visible.length > 0);
   assertAllInked(visible, "at max scroll");
   assert.deepEqual(page.exceptions, []);
@@ -76,7 +76,7 @@ test("scroll back to top inks everything visible", async () => {
   await settle(page);
   const items = await snap(page);
   assertAllInked(
-    items.filter((i) => i.bottom > 0 && i.top <= 0.8 * VH),
+    items.filter((i) => i.bottom > 0 && i.top <= 0.7 * VH),
     "at scroll 0"
   );
   const pinned = items.filter((i) => i.pinned);
@@ -92,7 +92,7 @@ test("desktop block inks via the procedural WebGL stage without raster masks", a
   const idx = items.findIndex((i) => i.kind === "block" && !i.pinned && i.top > 700);
   assert.ok(idx >= 0, "need a block below 700px");
   const n = items.slice(0, idx + 1).filter((i) => i.kind === "block").length - 1;
-  await page.scrollTo(items[idx].top - 810);
+  await page.scrollTo(items[idx].top - 742.5);
   await settle(page);
   const parked = (await snap(page))[idx];
   assert.ok(parked.vis > 0.05 && parked.vis < 0.95, `vis ${parked.vis}`);
@@ -271,7 +271,7 @@ test("colophon seal sits centered in 50vh tail and scrolls smoothly to top", asy
   await page.waitFor("__pressDebug.idle", 8000);
 
   const after = await snap(page);
-  const topVisible = after.filter((i) => i.pinned || (i.top >= 0.12 * VH && i.bottom <= 0.8 * VH));
+  const topVisible = after.filter((i) => i.pinned || (i.top >= 0.18 * VH && i.bottom <= 0.7 * VH));
   assert.ok(topVisible.length >= 4, `expected top spread items inked after return, got ${topVisible.length}`);
   assertAllInked(topVisible, "top spread after ink-return-to-top");
   assert.deepEqual(page.exceptions, []);
@@ -297,7 +297,7 @@ test("resize keeps resting items inked", async () => {
   await settle(page);
   await page.resize(1280, 700);
   await settle(page);
-  const resting = (await snap(page)).filter((i) => i.bottom >= 0.12 * 700 && i.top <= 0.8 * 700);
+  const resting = (await snap(page)).filter((i) => i.bottom >= 0.18 * 700 && i.top <= 0.7 * 700);
   assert.ok(resting.length > 0);
   assertAllInked(resting, "after resize to 700");
   await page.resize(1280, VH);
@@ -499,7 +499,7 @@ test("no-WebGL fallback shows content", async () => {
 
 // ---- Ready-gated intro, re-ink, plate click (Task 3) ----
 
-const onScreen = (items, vh = VH) => items.filter((i) => i.bottom > 0 && i.top <= 0.8 * vh);
+const onScreen = (items, vh = VH) => items.filter((i) => i.bottom > 0 && i.top <= 0.7 * vh);
 
 test("intro waits for fonts and decoded plates", async () => {
   const page = await browser.open("/");
@@ -572,7 +572,7 @@ test("scrolling during intro follows scroll", async () => {
   await settle(page);
   const items = await snap(page);
   assertAllInked(
-    items.filter((i) => i.top >= 0.12 * VH && i.bottom <= 0.8 * VH),
+    items.filter((i) => i.top >= 0.18 * VH && i.bottom <= 0.7 * VH),
     "inside the clear zone"
   );
   const above = items.filter((i) => !i.pinned && i.bottom < 0);
@@ -713,7 +713,7 @@ test("phone intro inks smoothly via procedural WebGL without skipping ahead", as
   const vh = 844;
   const items = await snap(page);
   assertAllInked(
-    items.filter((i) => i.pinned || (i.top >= 0.12 * vh && i.bottom <= 0.8 * vh)),
+    items.filter((i) => i.pinned || (i.top >= 0.18 * vh && i.bottom <= 0.7 * vh)),
     "phone clear zone"
   );
   const sealW = await page.eval(`document.querySelector(".colophon-seal").getBoundingClientRect().width`);

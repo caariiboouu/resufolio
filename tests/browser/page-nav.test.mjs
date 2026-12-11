@@ -153,7 +153,7 @@ const snap = (page) => page.eval("__pressDebug.snapshot()");
 // Page content only: header items are always inked, which would hide a page
 // that never printed.
 const resting = (items) =>
-  items.filter((i) => !i.pinned && i.bottom >= 0.12 * VH && i.top <= 0.8 * VH);
+  items.filter((i) => !i.pinned && i.bottom >= 0.18 * VH && i.top <= 0.7 * VH);
 
 function assertInked(items, label) {
   assert.ok(items.length > 0, `${label}: no items to check`);

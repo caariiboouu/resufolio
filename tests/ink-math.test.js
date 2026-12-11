@@ -10,30 +10,32 @@ const S = (f) => M.shapeBand(f);
 const near = (actual, expected, eps = 1e-9) =>
   assert.ok(Math.abs(actual - expected) <= eps, `expected ≈${expected}, got ${actual}`);
 
-test("bands are 20% bottom and 12% top", () => {
-  assert.deepEqual(M.BANDS, { bottom: 0.2, top: 0.12 });
+test("bands are 30% bottom (5% inset) and 18% top (2% inset)", () => {
+  assert.deepEqual(M.BANDS, { bottom: 0.3, bottomInset: 0.05, top: 0.18, topInset: 0.02 });
 });
 
 test("mid-screen element is fully inked", () => {
   assert.equal(M.inkTarget(300, 500, VH, Y, MAX).vis, 1);
 });
 
-test("top edge at viewport bottom is uninked", () => {
+test("top edge inside bottom inset is uninked", () => {
   assert.deepEqual(M.inkTarget(900, 1100, VH, Y, MAX), { vis: 0, phase: "in" });
+  assert.deepEqual(M.inkTarget(855, 1055, VH, Y, MAX), { vis: 0, phase: "in" });
 });
 
 test("halfway through bottom band", () => {
-  const r = M.inkTarget(810, 1010, VH, Y, MAX);
+  const r = M.inkTarget(742.5, 942.5, VH, Y, MAX);
   near(r.vis, S(0.5));
   assert.equal(r.phase, "in");
 });
 
-test("bottom edge at viewport top is evaporated", () => {
+test("bottom edge inside top inset is evaporated", () => {
   assert.deepEqual(M.inkTarget(-300, 0, VH, Y, MAX), { vis: 0, phase: "out" });
+  assert.deepEqual(M.inkTarget(-280, 18, VH, Y, MAX), { vis: 0, phase: "out" });
 });
 
 test("halfway through top band", () => {
-  const r = M.inkTarget(-200, 54, VH, Y, MAX);
+  const r = M.inkTarget(-200, 90, VH, Y, MAX);
   near(r.vis, S(0.5));
   assert.equal(r.phase, "out");
 });
@@ -44,13 +46,13 @@ test("max scroll inks elements stuck in the bottom band", () => {
 
 test("bottom band compression is scroll-invariant", () => {
   // Same element as above (top 850 at max scroll 4000), seen earlier in the scroll.
-  assert.equal(M.inkTarget(900, 930, VH, 3950, 4000).vis, 0);
-  near(M.inkTarget(875, 905, VH, 3975, 4000).vis, S(0.5));
+  assert.equal(M.inkTarget(855, 885, VH, 3995, 4000).vis, 0);
+  near(M.inkTarget(852.5, 882.5, VH, 3997.5, 4000).vis, S(0.5));
 });
 
 test("scroll 0 inks elements inside the top band", () => {
   assert.equal(M.inkTarget(10, 60, VH, 0, MAX).vis, 1);
-  const r = M.inkTarget(-20, 30, VH, 30, MAX);
+  const r = M.inkTarget(-11, 39, VH, 21, MAX);
   near(r.vis, S(0.5));
   assert.equal(r.phase, "out");
 });
