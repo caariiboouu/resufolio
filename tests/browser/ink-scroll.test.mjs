@@ -243,7 +243,7 @@ test("desktop logo inks via procedural WebGL then hands off to crisp live image"
   await page.close();
 });
 
-test("colophon seal sits centered in 50vh tail and clicks ink-lift back to top", async () => {
+test("colophon seal sits centered in 50vh tail and scrolls smoothly to top", async () => {
   const page = await openReady();
   const bottom = await maxScroll(page);
   assert.ok(bottom > 800, `expected scrollable homepage, got maxScroll=${bottom}`);
@@ -267,9 +267,8 @@ test("colophon seal sits centered in 50vh tail and clicks ink-lift back to top",
   assert.ok(Math.abs(pos.sealCenterX - pos.mainCenterX) < 2, "seal should be horizontally centered");
 
   await page.eval(`document.querySelector(".colophon-seal").click()`);
-  await page.waitFor("window.scrollY === 0 && !__pressDebug.blotter.active", 4000);
+  await page.waitFor("window.scrollY === 0", 4000);
   await page.waitFor("__pressDebug.idle", 8000);
-  assert.equal(await page.eval("__pressDebug.blotter.dir"), "up", "colophon seal must sweep blotter upward");
 
   const after = await snap(page);
   const topVisible = after.filter((i) => i.pinned || (i.top >= 0.12 * VH && i.bottom <= 0.8 * VH));

@@ -849,102 +849,6 @@ canvas.press-gl {
 }
 
 /* ==========================================================================
-   Directional Rag-Paper Blotter Sweep
-   GPU-composited (transform: translate3d) Book Rag sheet with feathered
-   capillary edges — sweeps upward on colophon return-to-top and left/right
-   on HTMX page switches without ever wiping content blank or blinking.
-   ========================================================================== */
-
-.press-blotter {
-  position: fixed;
-  pointer-events: none;
-  z-index: 40;
-  display: none;
-  background-color: var(--paper);
-  background-repeat: no-repeat, repeat;
-  background-size: 100% 100%, 1024px 1024px;
-  will-change: transform;
-}
-
-.press-blotter.is-active {
-  display: block;
-}
-
-.press-blotter[data-axis="y"] {
-  left: 0;
-  right: 0;
-  top: 0;
-  height: 150vh;
-  background-image:
-    linear-gradient(
-      to bottom,
-      rgba(155, 138, 110, 0.22) 11%,
-      transparent 22%,
-      transparent 78%,
-      rgba(155, 138, 110, 0.22) 89%
-    ),
-    var(--xiv-paper-url, url("/textures/paper-light.webp"));
-  -webkit-mask-image: linear-gradient(
-    to bottom,
-    transparent 0%,
-    rgba(0, 0, 0, 0.45) 6%,
-    #000 15%,
-    #000 85%,
-    rgba(0, 0, 0, 0.45) 94%,
-    transparent 100%
-  );
-  mask-image: linear-gradient(
-    to bottom,
-    transparent 0%,
-    rgba(0, 0, 0, 0.45) 6%,
-    #000 15%,
-    #000 85%,
-    rgba(0, 0, 0, 0.45) 94%,
-    transparent 100%
-  );
-}
-
-.press-blotter[data-axis="x"] {
-  left: 0;
-  top: var(--blotter-top, 0px);
-  bottom: 0;
-  width: 150vw;
-  background-image:
-    linear-gradient(
-      to right,
-      rgba(155, 138, 110, 0.22) 11%,
-      transparent 22%,
-      transparent 78%,
-      rgba(155, 138, 110, 0.22) 89%
-    ),
-    var(--xiv-paper-url, url("/textures/paper-light.webp"));
-  -webkit-mask-image: linear-gradient(
-    to right,
-    transparent 0%,
-    rgba(0, 0, 0, 0.45) 6%,
-    #000 15%,
-    #000 85%,
-    rgba(0, 0, 0, 0.45) 94%,
-    transparent 100%
-  );
-  mask-image: linear-gradient(
-    to right,
-    transparent 0%,
-    rgba(0, 0, 0, 0.45) 6%,
-    #000 15%,
-    #000 85%,
-    rgba(0, 0, 0, 0.45) 94%,
-    transparent 100%
-  );
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .press-blotter {
-    display: none !important;
-  }
-}
-
-/* ==========================================================================
    Homepage — Editorial Hero & Pillar Band
    ========================================================================== */
 
@@ -1883,7 +1787,6 @@ footer.site-footer::before {
 
 @media print {
   canvas.press-gl,
-  .press-blotter,
   main > .xiv-defect-layer,
   header.site-header::after,
   .pillars-band::after,

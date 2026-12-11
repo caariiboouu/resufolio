@@ -34,7 +34,7 @@
   const OPT_MODE = perfMode === "b";
   docEl.setAttribute("data-press-active", perfMode);
 
-  const navHooks = { leave: null, enter: null, abort: null };
+  const navHooks = { leave: null, enter: null };
   installNav(navHooks);
 
   if (reducedMotion || !window.PressInkMath) {
@@ -2330,9 +2330,8 @@
     measure();
     startIntro(onScreenByTop(), 90);
     scheduleVariantWarmup();
-    navHooks.leave = leavePage;
+    navHooks.leave = liftPage;
     navHooks.enter = enterPage;
-    navHooks.abort = hideBlotter;
     dbg.ready = true;
   }
 
@@ -2348,182 +2347,80 @@
 
   let lifting = null;
   let enterGen = 0;
-  let returningToTop = false;
-  let blotterEl = null;
-  let blotterGen = 0;
-  let activeNavDir = "left";
-  const blotterState = (dbg.blotter = { active: false, dir: null, sweeps: 0 });
 
-  const BLOTTER_IN_MS = 290;
-  const BLOTTER_OUT_MS = 360;
-
-  function nextFrame() {
-    return new Promise((resolve) => requestAnimationFrame(() => resolve()));
+  function liftOrder(list) {
+    return list;
   }
 
-  function getBlotter() {
-    if (blotterEl && blotterEl.isConnected) return blotterEl;
-    if (!document.body) return null;
-    blotterEl = document.createElement("div");
-    blotterEl.className = "press-blotter";
-    blotterEl.setAttribute("aria-hidden", "true");
-    document.body.appendChild(blotterEl);
-    return blotterEl;
-  }
-
-  function blotterTransforms(dir) {
-    if (dir === "up") {
-      return {
-        axis: "y",
-        start: "translate3d(0, 100vh, 0)",
-        cover: "translate3d(0, -25vh, 0)",
-        end: "translate3d(0, -155vh, 0)",
+  function liftPage() {
+    disarmAmbientSwap();
+    cancelVariantWarmup();
+    measure();
+    const vh = cachedVh;
+    const sy = window.scrollY;
+    const shown = items
+      .filter((item) => !item.pinned && item.vis > 0)
+      .map((item) => ({ item, top: item.docTop - sy, bottom: item.docBottom - sy }))
+      .filter(({ bottom, top }) => bottom > 0 && top < vh)
+      .sort((a, b) => a.top - b.top)
+      .map(({ item }) => item);
+    const order = liftOrder(shown);
+    for (const item of items) {
+      if (item.pinned || order.includes(item)) continue;
+      item.intro = null;
+      item.held = true;
+      item.target = 0;
+      if (item.vis !== 0 || item.res) {
+        item.vis = 0;
+        applyInk(item);
+      }
+    }
+    const liftPlan = order.map((item, i) => ({
+      item,
+      delay: Math.min(i * LIFT_STAGGER_MS, LIFT_STAGGER_CAP_MS),
+      outDur: LIFT_MS,
+    }));
+    const maxEndByBlock = new Map();
+    for (const entry of liftPlan) {
+      const pb = entry.item.parentBlock;
+      if (pb) {
+        const end = entry.delay + entry.outDur;
+        const prev = maxEndByBlock.get(pb) || 0;
+        if (end > prev) maxEndByBlock.set(pb, end);
+      }
+    }
+    for (const entry of liftPlan) {
+      const childEnd = maxEndByBlock.get(entry.item) || 0;
+      const outDur =
+        childEnd > entry.delay + entry.outDur ? childEnd - entry.delay : entry.outDur;
+      entry.item.intro = {
+        elapsed: 0,
+        delay: entry.delay,
+        from: entry.item.vis,
+        outDur,
+        hold: 0,
+        dur: 0,
+        lift: true,
       };
     }
-    if (dir === "right") {
-      return {
-        axis: "x",
-        start: "translate3d(-155vw, 0, 0)",
-        cover: "translate3d(-25vw, 0, 0)",
-        end: "translate3d(100vw, 0, 0)",
-      };
-    }
-    return {
-      axis: "x",
-      start: "translate3d(100vw, 0, 0)",
-      cover: "translate3d(-25vw, 0, 0)",
-      end: "translate3d(-155vw, 0, 0)",
-    };
-  }
-
-  function runBlotterTransition(el, targetTransform, durationMs, easing) {
-    const gen = ++blotterGen;
     return new Promise((resolve) => {
-      let done = false;
-      const finish = () => {
-        if (done) return;
-        done = true;
-        clearTimeout(timer);
-        el.removeEventListener("transitionend", onEnd);
-        resolve(gen === blotterGen);
+      const done = () => {
+        if (lifting !== done) return;
+        lifting = null;
+        resolve();
       };
-      const onEnd = (e) => {
-        if (e.target === el && e.propertyName === "transform") finish();
-      };
-      const timer = setTimeout(finish, durationMs + 90);
-      el.addEventListener("transitionend", onEnd);
-      el.style.transition = `transform ${durationMs}ms ${easing}`;
-      el.style.transform = targetTransform;
+      lifting = done;
+      setTimeout(done, LIFT_MAX_MS);
+      wake();
     });
   }
 
-  function hideBlotter() {
-    blotterGen++;
-    blotterState.active = false;
-    if (!blotterEl) return;
-    blotterEl.classList.remove("is-active");
-    blotterEl.style.transition = "";
-    blotterEl.style.transform = "";
-  }
-
-  function blotterIn(dir, topOffset = 0) {
-    const el = getBlotter();
-    if (!el) return Promise.resolve();
-    const tf = blotterTransforms(dir);
-    blotterState.active = true;
-    blotterState.dir = dir;
-    blotterState.sweeps += 1;
-    el.setAttribute("data-axis", tf.axis);
-    el.setAttribute("data-dir", dir);
-    el.style.setProperty("--blotter-top", topOffset + "px");
-    el.style.transition = "none";
-    el.style.transform = tf.start;
-    el.classList.add("is-active");
-    // Commit starting transform before animating across the viewport
-    void el.offsetWidth;
-    return runBlotterTransition(el, tf.cover, BLOTTER_IN_MS, "cubic-bezier(0.32, 0, 0.2, 1)");
-  }
-
-  function blotterOut(dir) {
-    const el = getBlotter();
-    if (!el || !el.classList.contains("is-active")) return Promise.resolve();
-    const tf = blotterTransforms(dir);
-    return runBlotterTransition(el, tf.end, BLOTTER_OUT_MS, "cubic-bezier(0.22, 1, 0.36, 1)").then(
-      (current) => {
-        if (current) hideBlotter();
-      }
-    );
-  }
-
-  // Settles all items immediately to their resting scroll targets behind the opaque blotter
-  // so unveiling reveals crisp, fully inked typography & plates with zero blank flash.
-  function settleNow() {
-    for (const item of items) {
-      item.intro = null;
-      item.held = false;
-    }
-    layoutDirty = true;
-    measure();
-    for (const item of items) {
-      item.vis = item.target;
-      applyInk(item);
-    }
-    glDirty = true;
-    if (stage) {
-      syncStageSize(window.scrollY);
-      stage.needsFullClear = true;
-    }
-    renderStage();
-    dbg.idle = true;
-  }
-
-  function leavePage(dir = "left") {
-    disarmAmbientSwap();
-    cancelVariantWarmup();
-    activeNavDir = dir;
-    const hdr = document.querySelector("header.site-header");
-    const topOffset = hdr ? Math.max(0, Math.round(hdr.getBoundingClientRect().bottom)) : 0;
-    return blotterIn(dir, topOffset);
-  }
-
-  // Upward rag-paper blotter return to top: sweeps a feathered Book Rag sheet
-  // smoothly up from the colophon seal, silently settles scrollY = 0 behind the
-  // opaque center, then lifts away upward to unveil the already-inked top spread.
   function inkReturnToTop() {
-    if (returningToTop || (dbg.nav && dbg.nav.busy)) return Promise.resolve();
-    if (window.scrollY <= 4) {
-      const mark = items.find((i) => i.kind === "mark");
-      if (mark) replayInk(mark, false);
-      return Promise.resolve();
-    }
-    returningToTop = true;
-    disarmAmbientSwap();
-    cancelVariantWarmup();
-    const gen = enterGen;
-    return blotterIn("up", 0)
-      .then(() => {
-        if (gen !== enterGen) return;
-        window.scrollTo({ top: 0, behavior: "instant" });
-        settleNow();
-        return nextFrame().then(nextFrame);
-      })
-      .then(() => {
-        if (gen !== enterGen) return;
-        const heading = document.querySelector("main h1") || document.querySelector("main");
-        if (heading) {
-          if (!heading.hasAttribute("tabindex")) heading.setAttribute("tabindex", "-1");
-          heading.focus({ preventScroll: true });
-        }
-        return blotterOut("up");
-      })
-      .then(() => {
-        returningToTop = false;
-        if (gen === enterGen) armAmbientSwap();
-      });
+    window.scrollTo({ top: 0, behavior: "smooth" });
   }
 
-  function enterPage(main, dir = activeNavDir || "left") {
-    returningToTop = false;
+  function enterPage(main) {
+    if (lifting) lifting();
     for (const item of items) {
       if (item.pinned) continue;
       releaseInk(item);
@@ -2540,27 +2437,21 @@
     layoutDirty = true;
     glDirty = true;
     observeLayout(main);
+    renderStage();
     wireContent(main);
     const gen = ++enterGen;
-    return whenDecoded(main, 1200)
-      .then(() => {
-        if (gen !== enterGen) return;
-        const st = getStage();
-        fresh.forEach((item) => {
-          if (st && isPlate(item)) getPlateItemTexture(item);
-        });
-        settleNow();
-        return nextFrame().then(nextFrame);
-      })
-      .then(() => {
-        if (gen !== enterGen) return;
-        return blotterOut(dir);
-      })
-      .then(() => {
-        if (gen !== enterGen) return;
-        scheduleVariantWarmup();
-        armAmbientSwap();
+    whenDecoded(main, 2500).then(() => {
+      if (gen !== enterGen) return;
+      const st = getStage();
+      fresh.forEach((item) => {
+        item.held = false;
+        if (st && isPlate(item)) getPlateItemTexture(item);
       });
+      layoutDirty = true;
+      measure();
+      startIntro(onScreenByTop().filter((item) => !item.pinned), 90);
+      scheduleVariantWarmup();
+    });
   }
 
   function whenDecoded(root, capMs) {
@@ -2652,28 +2543,16 @@
     });
   }
 
-  function navDirection(fromRoute, toRoute) {
-    const order = { "/": 0, "/projects/": 1, "/resume/": 2 };
-    const a = order[fromRoute];
-    const b = order[toRoute];
-    if (a !== undefined && b !== undefined && a !== b) {
-      return b > a ? "left" : "right";
-    }
-    return "left";
-  }
-
   function installNav(hooks) {
     decodeCfEmails(document);
     const debug = (window.__pressDebug = window.__pressDebug || {});
-    const nav = (debug.nav = { busy: false, swaps: 0, dir: null });
+    const nav = (debug.nav = { busy: false, swaps: 0 });
     if (!window.htmx || !document.body) return;
     const body = document.body;
     let main = document.querySelector("main");
-    let currentRoute = routeOf(location.href) || "/";
     let pendingPath = null;
-    let pendingDir = "left";
     let inflight = null;
-    const leave = (dir) => Promise.resolve(hooks.leave ? hooks.leave(dir) : undefined);
+    const leave = () => Promise.resolve(hooks.leave ? hooks.leave() : undefined);
 
     window.htmx.config.timeout = 8000;
     if ("scrollRestoration" in history) history.scrollRestoration = "manual";
@@ -2691,9 +2570,7 @@
       if (nav.busy || route === routeOf(location.href)) return;
       nav.busy = true;
       pendingPath = elt.href;
-      pendingDir = navDirection(currentRoute, route);
-      nav.dir = pendingDir;
-      leave(pendingDir).then(() => evt.detail.issueRequest(true));
+      leave().then(() => evt.detail.issueRequest(true));
     });
 
     body.addEventListener("htmx:historyCacheMiss", (evt) => {
@@ -2702,10 +2579,7 @@
       inflight = null;
       nav.busy = true;
       pendingPath = evt.detail.path;
-      const toRoute = routeOf(evt.detail.path) || "/";
-      pendingDir = navDirection(currentRoute, toRoute);
-      nav.dir = pendingDir;
-      leave(pendingDir).then(() =>
+      leave().then(() =>
         window.htmx.ajax("GET", evt.detail.path, {
           source: body,
           target: "main",
@@ -2720,7 +2594,6 @@
       if (!next || next === main) return;
       stopMedia(main);
       main = next;
-      currentRoute = routeOf(location.href) || currentRoute;
       decodeCfEmails(next);
       nav.swaps += 1;
       syncNavCurrent();
@@ -2728,17 +2601,14 @@
       const heading = next.querySelector("h1") || next;
       if (!heading.hasAttribute("tabindex")) heading.setAttribute("tabindex", "-1");
       heading.focus({ preventScroll: true });
-      Promise.resolve(hooks.enter ? hooks.enter(next, pendingDir) : undefined).then(() => {
-        nav.busy = false;
-      });
+      if (hooks.enter) hooks.enter(next);
     });
 
     body.addEventListener("htmx:afterSettle", () => {
-      if (!hooks.enter) nav.busy = false;
+      nav.busy = false;
     });
 
     const fallback = () => {
-      if (hooks.abort) hooks.abort();
       if (!nav.busy || !pendingPath) return;
       const url = new URL(pendingPath, location.href);
       if (url.pathname === location.pathname) location.reload();
