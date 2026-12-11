@@ -268,9 +268,12 @@ void main() {
     0.245
   );
 
-  // Base charcoal (#1A1A19) darkened slightly in flooded heavy zones, lifted cleanly by solidLift
-  vec3 inkBase = mix(vec3(0.102, 0.102, 0.098), vec3(0.075, 0.075, 0.072), heavyZone * 0.75);
-  vec3 rgb = max(inkBase, paper * solidLift);
+  // Base charcoal (#1A1A19) darkened slightly in flooded heavy zones, lifted cleanly by solidLift,
+  // then dialed back 50% toward flat charcoal for a subtler letterpress finish on dark stock
+  vec3 flatDark = vec3(0.102, 0.102, 0.098);
+  vec3 inkBase = mix(flatDark, vec3(0.075, 0.075, 0.072), heavyZone * 0.75);
+  vec3 textured = max(inkBase, paper * solidLift);
+  vec3 rgb = mix(flatDark, textured, 0.50);
   fragColor = vec4(clamp(rgb, 0.0, 1.0), 1.0);
 }
 `;
@@ -309,7 +312,8 @@ void main() {
 
   float mult = clamp(paperTone - encroached - specks * 0.21, 0.55, 1.0);
   vec3 tint = mix(vec3(0.95, 0.91, 0.84), vec3(1.0, 0.992, 0.975), clamp((mult - 0.55) / 0.45, 0.0, 1.0));
-  fragColor = vec4(clamp(tint * mult, 0.0, 1.0), 1.0);
+  vec3 fullMult = clamp(tint * mult, 0.0, 1.0);
+  fragColor = vec4(mix(vec3(1.0), fullMult, 0.50), 1.0);
 }
 `;
 
