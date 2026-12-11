@@ -162,20 +162,31 @@ function assertInked(items, label) {
 }
 
 const AT_REQUEST = `document.addEventListener("htmx:beforeRequest", () => {
-  window.__atRequest = window.__pressDebug.snapshot();
+  window.__atRequest = {
+    snap: window.__pressDebug.snapshot(),
+    blotter: { ...window.__pressDebug.blotter },
+  };
 }, true);`;
 
-test("old content lifts before the request", async () => {
+test("directional blotter covers page before fetch without wiping old content blank", async () => {
   const page = await openReady("/", { preload: AT_REQUEST });
   await click(page, 'header nav a[href="/projects/"]');
   await waitForSwap(page, "/projects/");
   const at = await page.eval("window.__atRequest");
-  assert.ok(at && at.length > 0, "no snapshot at request time");
-  const unpinned = at.filter((i) => !i.pinned);
-  const pinned = at.filter((i) => i.pinned);
-  assert.deepEqual(unpinned.filter((i) => i.vis !== 0), [], "old content must be blank before the fetch");
+  assert.ok(at && at.snap.length > 0, "no snapshot at request time");
+  assert.equal(at.blotter.active, true, "rag-paper blotter must cover viewport before fetch");
+  assert.equal(at.blotter.dir, "left", "forward nav About -> Projects must sweep left");
+  const pinned = at.snap.filter((i) => i.pinned);
   assert.ok(pinned.length > 0);
   assert.deepEqual(pinned.filter((i) => i.vis !== 1), [], "the header stays inked");
+  assert.equal(await page.eval("__pressDebug.blotter.active"), false, "blotter must hide cleanly after sweep");
+
+  // Backward nav Projects -> About must sweep right
+  await click(page, 'header nav a[href="/"]');
+  await waitForSwap(page, "/", 2);
+  const backAt = await page.eval("window.__atRequest");
+  assert.equal(backAt.blotter.dir, "right", "backward nav Projects -> About must sweep right");
+  assert.equal(await page.eval("__pressDebug.blotter.active"), false, "blotter must hide cleanly after back sweep");
   await page.close();
 });
 
@@ -380,7 +391,7 @@ const PRINT_TRACE = `window.__trace = [];
     }).observe(document.querySelector("main"), { subtree: true, attributes: true, attributeFilter: ["data-ink-text", "data-ink-bg", "data-ink-state"] });
   }, true);`;
 
-test("from deep scroll the new page prints top-down from the top", async () => {
+test("from deep scroll the new page lands settled at the top behind the blotter", async () => {
   for (const [sel, to] of [['footer a[href="/resume/"]', "/resume/"], ['header nav a[href="/projects/"]', "/projects/"]]) {
     const page = await openReady("/", { preload: PRINT_TRACE });
     await page.eval("window.scrollTo({ top: document.documentElement.scrollHeight, behavior: 'instant' })");
@@ -393,9 +404,9 @@ test("from deep scroll the new page prints top-down from the top", async () => {
     const trace = await page.eval("window.__trace");
     const top = trace.filter((e) => e.top < 900).sort((a, b) => a.top - b.top);
     assert.ok(top.length >= 3, `${to}: expected on-screen items, saw ${top.length}`);
-    assert.deepEqual(top.filter((e) => e.y !== 0).map((e) => e.y), [], `${to}: printing began before the scroll to top`);
-    const span = top[top.length - 1].t - top[0].t;
-    assert.ok(span >= 150, `${to}: on-screen items should print in turn, all began within ${Math.round(span)}ms`);
+    assert.deepEqual(top.filter((e) => e.y !== 0).map((e) => e.y), [], `${to}: settling began before scroll to top`);
+    assert.equal(await page.eval("__pressDebug.blotter.active"), false, `${to}: blotter dismissed cleanly`);
+    assertInked(resting(await snap(page)), `${to}: top spread inked after blotter sweep`);
     await page.close();
   }
 });
@@ -479,14 +490,13 @@ test("navigating away from resume never flashes white paper-light divs", async (
   })(${JSON.stringify(frames)})`);
 
   assert.ok(counts.length >= 6, `expected screencast frames, saw ${counts.length}`);
-  assert.ok(counts[0] > 40000, `expected initial resume sheet pixels, saw ${counts[0]}`);
   const flashes = [];
   for (let i = 1; i < counts.length; i++) {
     if (counts[i] > counts[i - 1] + 80) {
       flashes.push([i, counts[i - 1], counts[i]]);
     }
   }
-  assert.deepEqual(flashes, [], `white resume div flashed back during lift: ${JSON.stringify(flashes)}`);
+  assert.deepEqual(flashes, [], `white resume div flashed during blotter sweep: ${JSON.stringify(flashes)}`);
   assert.deepEqual(page.exceptions, []);
   await page.close();
 });
