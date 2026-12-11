@@ -216,6 +216,9 @@ test("desktop logo inks via procedural WebGL then hands off to crisp live image"
   const page = await browser.open("/", { preload: MARK_SAMPLER });
   await page.waitFor("window.__pressDebug && __pressDebug.ready", 8000);
   await page.waitFor("__pressDebug.idle", 8000);
+  await page.scrollTo(await maxScroll(page));
+  await page.waitFor("__mark.glFrames > 0", 5000);
+  await page.waitFor("__pressDebug.idle", 8000);
   const mark = await page.eval("window.__mark");
   assert.equal(mark.canvas, 0, "logo must not blit a per-element 2D canvas");
   assert.ok(mark.glFrames > 0, `expected procedural GL logo frames, saw ${mark.glFrames}`);
@@ -236,6 +239,41 @@ test("desktop logo inks via procedural WebGL then hands off to crisp live image"
   assert.equal(settled.glAttr, null);
   assert.equal(settled.canvas, 0);
   assert.equal(settled.opacity, "1");
+  assert.deepEqual(page.exceptions, []);
+  await page.close();
+});
+
+test("colophon seal sits centered in 50vh tail and clicks ink-lift back to top", async () => {
+  const page = await openReady();
+  const bottom = await maxScroll(page);
+  assert.ok(bottom > 800, `expected scrollable homepage, got maxScroll=${bottom}`);
+  await page.scrollTo(bottom);
+  await page.waitFor("__pressDebug.idle", 8000);
+
+  const pos = await page.eval(`(() => {
+    const tail = document.querySelector(".colophon-tail").getBoundingClientRect();
+    const seal = document.querySelector(".colophon-seal").getBoundingClientRect();
+    const main = document.querySelector("main").getBoundingClientRect();
+    return {
+      tailH: tail.height,
+      sealCenterY: seal.top + seal.height / 2,
+      tailCenterY: tail.top + tail.height / 2,
+      sealCenterX: seal.left + seal.width / 2,
+      mainCenterX: main.left + main.width / 2,
+    };
+  })()`);
+  assert.ok(Math.abs(pos.tailH - VH * 0.5) < 2, `tail height ${pos.tailH} should be 50vh`);
+  assert.ok(Math.abs(pos.sealCenterY - pos.tailCenterY) < 2, "seal should be vertically centered in 50vh tail");
+  assert.ok(Math.abs(pos.sealCenterX - pos.mainCenterX) < 2, "seal should be horizontally centered");
+
+  await page.eval(`document.querySelector(".colophon-seal").click()`);
+  await page.waitFor("window.scrollY === 0", 4000);
+  await page.waitFor("__pressDebug.idle", 8000);
+
+  const after = await snap(page);
+  const topVisible = after.filter((i) => i.pinned || (i.top >= 0.12 * VH && i.bottom <= 0.8 * VH));
+  assert.ok(topVisible.length >= 4, `expected top spread items inked after return, got ${topVisible.length}`);
+  assertAllInked(topVisible, "top spread after ink-return-to-top");
   assert.deepEqual(page.exceptions, []);
   await page.close();
 });
@@ -678,10 +716,8 @@ test("phone intro inks smoothly via procedural WebGL without skipping ahead", as
     items.filter((i) => i.pinned || (i.top >= 0.12 * vh && i.bottom <= 0.8 * vh)),
     "phone clear zone"
   );
-  const mark = items.find((i) => i.kind === "mark");
-  assert.ok(mark && mark.vis === 1, "wordmark should finish inked");
-  const logo = await page.eval(`document.querySelector(".avatar-link").getBoundingClientRect().width`);
-  assert.ok(logo > 56 && logo < 60, `phone logo width ${logo}`);
+  const sealW = await page.eval(`document.querySelector(".colophon-seal").getBoundingClientRect().width`);
+  assert.ok(sealW > 68 && sealW < 76, `phone colophon seal width ${sealW}`);
   assert.deepEqual(page.exceptions, []);
   await page.close();
 });

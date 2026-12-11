@@ -39,6 +39,12 @@
 
   if (reducedMotion || !window.PressInkMath) {
     docEl.classList.remove("press-boot", "press-ready");
+    document.addEventListener("click", (evt) => {
+      const btn = evt.target && evt.target.closest && evt.target.closest("[data-ink-top]");
+      if (!btn) return;
+      evt.preventDefault();
+      window.scrollTo({ top: 0, behavior: "auto" });
+    });
     return;
   }
 
@@ -1619,6 +1625,9 @@
       swapNextPlate() {
         return swapNextOnScreenPlate(true);
       },
+      inkToTop() {
+        return inkReturnToTop();
+      },
       setSwapInterval(ms) {
         ambientSwapMs = Math.max(120, Number(ms) || DEFAULT_AMBIENT_SWAP_MS);
         if (dbg.idle) armAmbientSwap();
@@ -2310,6 +2319,13 @@
 
     wireContent(document);
 
+    document.addEventListener("click", (evt) => {
+      const btn = evt.target && evt.target.closest && evt.target.closest("[data-ink-top]");
+      if (!btn) return;
+      evt.preventDefault();
+      inkReturnToTop();
+    });
+
     layoutDirty = true;
     measure();
     startIntro(onScreenByTop(), 90);
@@ -2331,12 +2347,14 @@
 
   let lifting = null;
   let enterGen = 0;
+  let returningToTop = false;
+  let returnTimer = 0;
 
   function liftOrder(list) {
     return list;
   }
 
-  function liftPage() {
+  function liftPage(reverseUp = false) {
     disarmAmbientSwap();
     cancelVariantWarmup();
     measure();
@@ -2346,7 +2364,7 @@
       .filter((item) => !item.pinned && item.vis > 0)
       .map((item) => ({ item, top: item.docTop - sy, bottom: item.docBottom - sy }))
       .filter(({ bottom, top }) => bottom > 0 && top < vh)
-      .sort((a, b) => a.top - b.top)
+      .sort((a, b) => (reverseUp ? b.bottom - a.bottom : a.top - b.top))
       .map(({ item }) => item);
     const order = liftOrder(shown);
     for (const item of items) {
@@ -2399,7 +2417,75 @@
     });
   }
 
+  // Special press-sheet return to top: evaporates bottom content upward from the
+  // colophon seal to pure blank rag paper, silently turns to y = 0, then bleeds
+  // fresh ink back across the top spread (zero dizzying scroll blur).
+  function inkReturnToTop() {
+    if (returningToTop || (dbg.nav && dbg.nav.busy)) return Promise.resolve();
+    if (window.scrollY <= 4) {
+      const mark = items.find((i) => i.kind === "mark");
+      if (mark) replayInk(mark, false);
+      return Promise.resolve();
+    }
+    returningToTop = true;
+    const gen = enterGen;
+    return liftPage(true).then(() => {
+      if (gen !== enterGen) {
+        returningToTop = false;
+        return;
+      }
+      // Reset every item (including the off-screen masthead header) to clean rag paper
+      // before jumping to y = 0 so nothing pops in abruptly before the top impression.
+      for (const item of items) {
+        item.intro = null;
+        item.held = true;
+        item.target = 0;
+        if (item.vis !== 0 || item.res || item.state !== "pending") {
+          item.vis = 0;
+          applyInk(item);
+        }
+      }
+      window.scrollTo({ top: 0, behavior: "instant" });
+      layoutDirty = true;
+      glDirty = true;
+      if (stage) {
+        syncStageSize(0);
+        stage.needsFullClear = true;
+      }
+      renderStage();
+
+      return new Promise((resolve) => {
+        clearTimeout(returnTimer);
+        returnTimer = setTimeout(() => {
+          returnTimer = 0;
+          if (gen !== enterGen) {
+            returningToTop = false;
+            resolve();
+            return;
+          }
+          for (const item of items) {
+            item.held = false;
+          }
+          layoutDirty = true;
+          measure();
+          startIntro(onScreenByTop(), 80);
+          scheduleVariantWarmup();
+          const heading = document.querySelector("main h1") || document.querySelector("main");
+          if (heading) {
+            if (!heading.hasAttribute("tabindex")) heading.setAttribute("tabindex", "-1");
+            heading.focus({ preventScroll: true });
+          }
+          returningToTop = false;
+          resolve();
+        }, 90);
+      });
+    });
+  }
+
   function enterPage(main) {
+    clearTimeout(returnTimer);
+    returnTimer = 0;
+    returningToTop = false;
     if (lifting) lifting();
     for (const item of items) {
       if (item.pinned) continue;

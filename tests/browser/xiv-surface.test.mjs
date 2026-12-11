@@ -43,7 +43,7 @@ test("Homepage bakes XIV tiles once, disposes Three.js WebGL2, and mounts pure-C
     const d = document.querySelector("main > .xiv-defect-layer");
     const pillars = document.querySelector(".pillars-band");
     const header = document.querySelector("header.site-header");
-    const avatar = document.querySelector("header.site-header .avatar-link");
+    const seal = document.querySelector("main .colophon-tail .colophon-seal");
     const heroH1 = document.querySelector(".hero h1");
     return {
       paperBaked: root.classList.contains("xiv-paper-baked"),
@@ -58,7 +58,9 @@ test("Homepage bakes XIV tiles once, disposes Three.js WebGL2, and mounts pure-C
       defectZ: d ? getComputedStyle(d).zIndex : "",
       pillarsZ: pillars ? getComputedStyle(pillars).zIndex : "",
       headerAfterBlend: header ? getComputedStyle(header, "::after").mixBlendMode : "",
-      avatarZ: avatar ? getComputedStyle(avatar).zIndex : "",
+      headerHasAvatar: Boolean(document.querySelector("header.site-header .avatar-link")),
+      hasColophonSeal: Boolean(seal),
+      sealBlend: seal ? getComputedStyle(seal).mixBlendMode : "",
     };
   })()`);
   assert.equal(layers.paperBaked, true);
@@ -73,7 +75,9 @@ test("Homepage bakes XIV tiles once, disposes Three.js WebGL2, and mounts pure-C
   assert.equal(layers.defectZ, "4");
   assert.equal(layers.pillarsZ, "6");
   assert.equal(layers.headerAfterBlend, "multiply");
-  assert.equal(layers.avatarZ, "3");
+  assert.equal(layers.headerHasAvatar, false, "header must no longer repeat the logo seal");
+  assert.equal(layers.hasColophonSeal, true, "colophon seal must sit in main's bottom tailing space");
+  assert.equal(layers.sealBlend, "multiply");
   assert.deepEqual(page.exceptions, []);
   await page.close();
 });
